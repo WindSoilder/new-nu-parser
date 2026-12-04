@@ -124,7 +124,7 @@ def wrong [] : nothing -> int {
 
 This should be addressed before pipeline overload work because pipelines rely on trustworthy command signatures.
 
-### P0 — Consume the resolver’s argument binding
+### P0 — Consume the resolver’s argument binding (Done)
 
 Relevant test:
 

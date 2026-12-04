@@ -7,7 +7,7 @@ use crate::compiler::Compiler;
 use crate::errors::{Severity, SourceError};
 use crate::id::{AllOfId, NodeId, OneOfId, RecordTypeId, TypeDeclId, TypeId, TypeVarId};
 use crate::parser::AstNode;
-use crate::resolver::{Decl, TypeDecl};
+use crate::resolver::{Decl, ResolvedArg, ResolvedParam, TypeDecl};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -903,25 +903,97 @@ impl<'a> Typechecker<'a> {
         );
     }
 
+    fn typecheck_arg(
+        &mut self,
+        resolved_arg: &ResolvedArg,
+        type_substs: &HashMap<TypeDeclId, TypeVarId>,
+    ) {
+        match resolved_arg {
+            ResolvedArg::RequiedPosParam { param, value } => match param {
+                ResolvedParam::Custom(param) => {
+                    let expected = self.type_id_of(*param);
+                    let expected = self.subst(expected, type_substs);
+
+                    if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
+                        self.set_node_type_id(*value, STRING_TYPE);
+                        if !self.constrain_subtype(STRING_TYPE, expected) {
+                            self.error(
+                                format!("Expected {}, got string", self.type_to_string(expected)),
+                                *value,
+                            );
+                        }
+                    } else {
+                        self.typecheck_expr(*value, expected);
+                    }
+                }
+                ResolvedParam::Builtin(param) => {
+                    todo!("builtin param typechecking not implemented yet");
+                }
+            },
+            ResolvedArg::FlagParam { param, value }
+            | ResolvedArg::OptionalPosParam { param, value } => match param {
+                ResolvedParam::Custom(param) => {
+                    let expected = self.type_id_of(*param);
+                    let expected = self.subst(expected, type_substs);
+                    if let Some(value) = value {
+                        if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
+                            self.set_node_type_id(*value, STRING_TYPE);
+                            if !self.constrain_subtype(STRING_TYPE, expected) {
+                                self.error(
+                                    format!(
+                                        "Expected {}, got string",
+                                        self.type_to_string(expected)
+                                    ),
+                                    *value,
+                                );
+                            }
+                        } else {
+                            self.typecheck_expr(*value, expected);
+                        }
+                        self.typecheck_expr(*value, expected);
+                    }
+                }
+                ResolvedParam::Builtin(param) => {
+                    todo!("builtin param typechecking not implemented yet");
+                }
+            },
+            ResolvedArg::RestParam { param, values } => match param {
+                ResolvedParam::Custom(param) => {
+                    let expected = self.type_id_of(*param);
+                    let expected = self.subst(expected, type_substs);
+                    for value in values {
+                        if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
+                            self.set_node_type_id(*value, STRING_TYPE);
+                            if !self.constrain_subtype(STRING_TYPE, expected) {
+                                self.error(
+                                    format!(
+                                        "Expected {}, got string",
+                                        self.type_to_string(expected)
+                                    ),
+                                    *value,
+                                );
+                            }
+                        } else {
+                            self.typecheck_expr(*value, expected);
+                        }
+                        self.typecheck_expr(*value, expected);
+                    }
+                }
+                ResolvedParam::Builtin(param) => {
+                    todo!("builtin param typechecking not implemented yet");
+                }
+            },
+            ResolvedArg::SwitchFlagParam { .. } => {}
+        }
+    }
     fn typecheck_call(&mut self, parts: &[NodeId], node_id: NodeId) -> TypeId {
         if let Some(call_resolution) = self.compiler.call_resolution.get(&node_id) {
             let Decl::Custom(decl_id) = call_resolution.decl_id else {
                 unimplemented!("doesn't implement for bulit in id yet")
             };
+            let decl_info = call_resolution.get_custom_decl_info(&self.compiler);
 
-            let num_name_parts = self.compiler.decls[decl_id.get()].name.split(' ').count();
-            let decl_node_id = self.compiler.decl_nodes[decl_id.get()];
-            let AstNode::Def {
-                type_params,
-                params,
-                ..
-            } = self.compiler.get_node(decl_node_id)
-            else {
-                panic!("Internal error: Expected def")
-            };
-            let params = self.compiler.get_params(*params);
-
-            let type_substs = if let Some(type_params) = type_params {
+            let type_substs = if let Some(type_params) = &decl_info.type_params {
                 let mut type_substs = HashMap::new();
                 for type_param in &self.compiler.get_params(*type_params).nodes {
                     let type_decl_id = self.compiler.type_resolution[type_param];
@@ -933,41 +1005,8 @@ impl<'a> Typechecker<'a> {
                 HashMap::new()
             };
 
-            let num_args = parts.len() - num_name_parts;
-            if params.nodes.len() != num_args {
-                self.error(
-                    format!(
-                        "Expected {} argument(s), got {}",
-                        params.nodes.len(),
-                        num_args
-                    ),
-                    node_id,
-                );
-            }
-            for (param, arg) in params.nodes.iter().zip(&parts[num_name_parts..]) {
-                let expected = self.type_id_of(*param);
-                let expected = self.subst(expected, &type_substs);
-                if matches!(self.compiler.ast_nodes[arg.get()], AstNode::Name) {
-                    self.set_node_type_id(*arg, STRING_TYPE);
-                    if !self.constrain_subtype(STRING_TYPE, expected) {
-                        self.error(
-                            format!("Expected {}, got string", self.type_to_string(expected)),
-                            *arg,
-                        );
-                    }
-                } else {
-                    self.typecheck_expr(*arg, expected);
-                }
-            }
-            if num_args > params.nodes.len() {
-                // Typecheck extra arguments too
-                for arg in &parts[num_name_parts + params.nodes.len()..] {
-                    if matches!(self.compiler.ast_nodes[arg.get()], AstNode::Name) {
-                        self.set_node_type_id(*arg, STRING_TYPE);
-                    } else {
-                        self.typecheck_expr(*arg, TOP_TYPE);
-                    }
-                }
+            for resolved_arg in call_resolution.resolved.iter() {
+                self.typecheck_arg(resolved_arg, &type_substs);
             }
 
             // TODO base this on pipeline input type

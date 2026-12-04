@@ -1,4 +1,4 @@
-use crate::protocol::{Declaration, DeclarationInfo};
+use crate::protocol::{CustomInfo, Declaration, DeclarationInfo};
 use crate::{
     compiler::Compiler,
     errors::{Severity, SourceError},
@@ -58,7 +58,7 @@ pub enum Decl {
 }
 
 #[derive(Debug, Clone)]
-enum ResolvedParam {
+pub enum ResolvedParam {
     /// A parameter declared by a custom command. The node points at the parameter declaration.
     Custom(NodeId),
     /// A parameter declared by a builtin command. The index is relative to the corresponding
@@ -67,7 +67,7 @@ enum ResolvedParam {
 }
 
 #[derive(Debug, Clone)]
-enum ResolvedArg {
+pub enum ResolvedArg {
     RequiedPosParam {
         param: ResolvedParam,
         value: NodeId,
@@ -101,6 +101,19 @@ impl CallResolution {
         Self {
             decl_id,
             resolved: vec![],
+        }
+    }
+
+    pub fn get_custom_decl_info<'a>(&self, compiler: &'a Compiler) -> &'a CustomInfo {
+        match self.decl_id {
+            Decl::Custom(decl_id) => {
+                let info = &compiler.decls[decl_id.get()].info;
+                match info {
+                    DeclarationInfo::Custom(custom_info) => custom_info,
+                    DeclarationInfo::Default => panic!("internal error: decl is not a custom decl"),
+                }
+            }
+            _ => panic!("internal error: decl is not a custom decl"),
         }
     }
 }
@@ -327,7 +340,7 @@ impl<'a> Resolver<'a> {
                 wrapped: _,
             } => {
                 // define the command before the block to enable recursive calls
-                self.define_custom_decl(name, params, node_id);
+                self.define_custom_decl(name, params, type_params, node_id);
 
                 // making sure the def parameters and body end up in the same scope frame
                 self.enter_scope(block);
@@ -611,7 +624,6 @@ impl<'a> Resolver<'a> {
                 break;
             }
 
-            // TODO: handle for builtin.
             if let Some(builtin_id) = self.compiler.find_builtin(name) {
                 let call_resolution =
                     self.resolve_builtin_call(builtin_id, unbound_node_id, &parts[n + 1..]);
@@ -1130,6 +1142,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         decl_name_id: NodeId,
         params: NodeId,
+        type_params: Option<NodeId>,
         decl_node_id: NodeId,
     ) {
         // TODO: Deduplicate code with define_variable()
@@ -1138,6 +1151,7 @@ impl<'a> Resolver<'a> {
         let decl = Declaration::new_custom(
             String::from_utf8_lossy(&decl_name).to_string(),
             params,
+            type_params,
             self,
         );
 

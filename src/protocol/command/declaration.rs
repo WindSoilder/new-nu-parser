@@ -1,8 +1,5 @@
 use crate::parser::AstNode;
-use crate::{
-    id::NodeId,
-    resolver::Resolver,
-};
+use crate::{id::NodeId, resolver::Resolver};
 
 #[derive(Clone)]
 pub enum DeclarationInfo {
@@ -31,6 +28,7 @@ pub struct CustomInfo {
     pub flags: Vec<Flag>,
     pub switch_flags: Vec<SwitchFlag>,
     pub rest_param: Option<NodeId>,
+    pub type_params: Option<NodeId>,
 }
 
 #[derive(Clone)]
@@ -41,10 +39,18 @@ pub struct Declaration {
 
 impl Declaration {
     pub fn new(name: String) -> Self {
-        Self { name, info: DeclarationInfo::Default }
+        Self {
+            name,
+            info: DeclarationInfo::Default,
+        }
     }
 
-    pub fn new_custom(name: String, params_id: NodeId, resolver: &mut Resolver) -> Self {
+    pub fn new_custom(
+        name: String,
+        params_id: NodeId,
+        type_params: Option<NodeId>,
+        resolver: &mut Resolver,
+    ) -> Self {
         let mut flags = vec![];
         let mut switch_flags = vec![];
         let mut rest_param = None;
@@ -129,6 +135,7 @@ impl Declaration {
             flags,
             switch_flags,
             rest_param,
+            type_params,
         };
         Self {
             name,
