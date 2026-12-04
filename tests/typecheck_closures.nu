@@ -10,3 +10,6 @@ let untyped_identity = {|value| $value}
 
 # EXPECT-ERROR: string cannot be used as the numeric operand of +.
 let invalid_body = {|value: string| $value + 1}
+
+# EXPECT-ERROR: closure conditions must still be bool.
+let invalid_condition = {|value: int| if $value { 1 } else { 0 }}
