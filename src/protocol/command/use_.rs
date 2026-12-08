@@ -1,9 +1,7 @@
 use super::prelude::*;
 use crate::typechecker::Type;
 use nu_protocol::{
-    ast::{Expr, Expression},
     engine::CommandType,
-    shell_error::generic::GenericError,
 };
 
 #[derive(Clone)]

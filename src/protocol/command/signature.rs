@@ -1,14 +1,14 @@
+use super::Command;
 use crate::typechecker::Type;
 use nu_derive_value::FromValue as DeriveFromValue;
 use nu_protocol::{
-    BlockId, CompareTypes, DeclId, DeprecationEntry, Example, FromValue, IntoValue, PipelineData,
-    ShellError, Span, TypeSet, Value, VarId,
+    BlockId, DeclId, DeprecationEntry, Example, FromValue, IntoValue, PipelineData, ShellError,
+    Span, Value, VarId,
     engine::{Call, CommandType, EngineState, Stack},
     shell_error::generic::GenericError,
 };
 use nu_utils::NuCow;
 use serde::{Deserialize, Serialize};
-use super::Command;
 use std::fmt::Write;
 
 pub enum Parameter {
@@ -312,43 +312,6 @@ impl std::fmt::Display for Category {
         };
 
         write!(f, "{msg}")
-    }
-}
-
-pub fn category_from_string(category: &str) -> Category {
-    match category {
-        "bits" => Category::Bits,
-        "bytes" => Category::Bytes,
-        "chart" => Category::Chart,
-        "conversions" => Category::Conversions,
-        // Let's protect our own "core" commands by preventing scripts from having this category.
-        "core" => Category::Custom("custom_core".to_string()),
-        "database" => Category::Database,
-        "date" => Category::Date,
-        "debug" => Category::Debug,
-        "default" => Category::Default,
-        "deprecated" => Category::Deprecated,
-        "removed" => Category::Removed,
-        "env" => Category::Env,
-        "experimental" => Category::Experimental,
-        "filesystem" => Category::FileSystem,
-        "filter" => Category::Filters,
-        "formats" => Category::Formats,
-        "generators" => Category::Generators,
-        "hash" => Category::Hash,
-        "history" => Category::History,
-        "math" => Category::Math,
-        "misc" => Category::Misc,
-        "network" => Category::Network,
-        "path" => Category::Path,
-        "platform" => Category::Platform,
-        "plugin" => Category::Plugin,
-        "random" => Category::Random,
-        "shells" => Category::Shells,
-        "strings" => Category::Strings,
-        "system" => Category::System,
-        "viewers" => Category::Viewers,
-        _ => Category::Custom(category.to_string()),
     }
 }
 

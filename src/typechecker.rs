@@ -929,7 +929,7 @@ impl<'a> Typechecker<'a> {
                     let expected = self.subst(expected, type_substs);
                     self.check_arg_type(*value, expected);
                 }
-                ResolvedParam::Builtin(param) => {
+                ResolvedParam::Builtin(_param) => {
                     todo!("builtin param typechecking not implemented yet");
                 }
             },
@@ -942,7 +942,7 @@ impl<'a> Typechecker<'a> {
                         self.check_arg_type(*value, expected);
                     }
                 }
-                ResolvedParam::Builtin(param) => {
+                ResolvedParam::Builtin(_param) => {
                     todo!("builtin param typechecking not implemented yet");
                 }
             },
@@ -954,7 +954,7 @@ impl<'a> Typechecker<'a> {
                         self.check_arg_type(*value, expected);
                     }
                 }
-                ResolvedParam::Builtin(param) => {
+                ResolvedParam::Builtin(_param) => {
                     todo!("builtin param typechecking not implemented yet");
                 }
             },
@@ -966,7 +966,7 @@ impl<'a> Typechecker<'a> {
             let Decl::Custom(decl_id) = call_resolution.decl_id else {
                 unimplemented!("doesn't implement for bulit in id yet")
             };
-            let decl_info = call_resolution.get_custom_decl_info(&self.compiler);
+            let decl_info = call_resolution.get_custom_decl_info(self.compiler);
 
             let type_substs = if let Some(type_params) = &decl_info.type_params {
                 let mut type_substs = HashMap::new();
