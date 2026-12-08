@@ -46,10 +46,10 @@ impl Flag {
         (!self.long.is_empty()).then_some(self.long.as_str())
     }
 
-    /// Whether this flag's value type accepts `nothing`/`null`.
-    ///
-    /// Used so `--flag=$null` can either pass `null` through (when the type allows it) or omit
-    /// the flag (when it does not). Switches (`arg: None`) never accept nothing — null means omit.
+    // Whether this flag's value type accepts `nothing`/`null`.
+    //
+    // Used so `--flag=$null` can either pass `null` through (when the type allows it) or omit
+    // the flag (when it does not). Switches (`arg: None`) never accept nothing — null means omit.
     // #[inline]
     // pub fn type_accepts_nothing(&self) -> bool {
     //     match &self.arg {
@@ -371,11 +371,11 @@ impl Signature {
         }
     }
 
-    /// Gets the input type from the signature
-    ///
-    /// - If the input was unspecified  [`Type::Any`] is returned.
-    /// - If the signature has a single input type, it is returned.
-    /// - If there are multiple input types, a [union](Type::union) of them is returned.
+    // Gets the input type from the signature
+    //
+    // - If the input was unspecified  [`Type::Any`] is returned.
+    // - If the signature has a single input type, it is returned.
+    // - If there are multiple input types, a [union](Type::union) of them is returned.
     // pub fn get_input_type(&self) -> Type {
     //     match self.input_output_types.as_slice() {
     //         [] => Type::Any,
@@ -384,14 +384,14 @@ impl Signature {
     //     }
     // }
 
-    /// Gets the output type from the signature based on `input`
-    ///
-    /// - If the signature's output was unspecified [`Type::Any`] is returned.
-    /// - If `input` is [`None`], it's treated as [`Type::Any`]. i.e. all IO pairs are considered.
-    /// - IO pairs where the given `input` is [assignable to](crate::CompareTypes::is_assignable_to)
-    ///   the input type are considered valid.
-    /// - [Union](TypeSet::union) of all valid outputs are returned.
-    /// - If there are no valid IO pairs for the given `input`, [`None`] is returned.
+    // Gets the output type from the signature based on `input`
+    //
+    // - If the signature's output was unspecified [`Type::Any`] is returned.
+    // - If `input` is [`None`], it's treated as [`Type::Any`]. i.e. all IO pairs are considered.
+    // - IO pairs where the given `input` is [assignable to](crate::CompareTypes::is_assignable_to)
+    //   the input type are considered valid.
+    // - [Union](TypeSet::union) of all valid outputs are returned.
+    // - If there are no valid IO pairs for the given `input`, [`None`] is returned.
     // XXX: remove?
     // pub fn get_output_type(&self, input_type: Option<&Type>) -> Option<Type> {
     //     if self.input_output_types.is_empty() {

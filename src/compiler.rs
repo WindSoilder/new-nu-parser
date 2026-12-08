@@ -523,6 +523,6 @@ impl Compiler {
     }
 
     pub fn find_builtin(&self, name: &[u8]) -> Option<BuiltinId> {
-        self.builtins_map.get(name).map(|x| *x)
+        self.builtins_map.get(name).copied()
     }
 }
