@@ -903,6 +903,20 @@ impl<'a> Typechecker<'a> {
         );
     }
 
+    fn check_arg_type(&mut self, arg: NodeId, expected: TypeId) {
+        if matches!(self.compiler.ast_nodes[arg.get()], AstNode::Name) {
+            self.set_node_type_id(arg, STRING_TYPE);
+            if !self.constrain_subtype(STRING_TYPE, expected) {
+                self.error(
+                    format!("Expected {}, got string", self.type_to_string(expected)),
+                    arg,
+                );
+            }
+        } else {
+            self.typecheck_expr(arg, expected);
+        }
+    }
+
     fn typecheck_arg(
         &mut self,
         resolved_arg: &ResolvedArg,
@@ -913,18 +927,7 @@ impl<'a> Typechecker<'a> {
                 ResolvedParam::Custom(param) => {
                     let expected = self.type_id_of(*param);
                     let expected = self.subst(expected, type_substs);
-
-                    if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
-                        self.set_node_type_id(*value, STRING_TYPE);
-                        if !self.constrain_subtype(STRING_TYPE, expected) {
-                            self.error(
-                                format!("Expected {}, got string", self.type_to_string(expected)),
-                                *value,
-                            );
-                        }
-                    } else {
-                        self.typecheck_expr(*value, expected);
-                    }
+                    self.check_arg_type(*value, expected);
                 }
                 ResolvedParam::Builtin(param) => {
                     todo!("builtin param typechecking not implemented yet");
@@ -936,21 +939,7 @@ impl<'a> Typechecker<'a> {
                     let expected = self.type_id_of(*param);
                     let expected = self.subst(expected, type_substs);
                     if let Some(value) = value {
-                        if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
-                            self.set_node_type_id(*value, STRING_TYPE);
-                            if !self.constrain_subtype(STRING_TYPE, expected) {
-                                self.error(
-                                    format!(
-                                        "Expected {}, got string",
-                                        self.type_to_string(expected)
-                                    ),
-                                    *value,
-                                );
-                            }
-                        } else {
-                            self.typecheck_expr(*value, expected);
-                        }
-                        self.typecheck_expr(*value, expected);
+                        self.check_arg_type(*value, expected);
                     }
                 }
                 ResolvedParam::Builtin(param) => {
@@ -962,21 +951,7 @@ impl<'a> Typechecker<'a> {
                     let expected = self.type_id_of(*param);
                     let expected = self.subst(expected, type_substs);
                     for value in values {
-                        if matches!(self.compiler.ast_nodes[value.get()], AstNode::Name) {
-                            self.set_node_type_id(*value, STRING_TYPE);
-                            if !self.constrain_subtype(STRING_TYPE, expected) {
-                                self.error(
-                                    format!(
-                                        "Expected {}, got string",
-                                        self.type_to_string(expected)
-                                    ),
-                                    *value,
-                                );
-                            }
-                        } else {
-                            self.typecheck_expr(*value, expected);
-                        }
-                        self.typecheck_expr(*value, expected);
+                        self.check_arg_type(*value, expected);
                     }
                 }
                 ResolvedParam::Builtin(param) => {
