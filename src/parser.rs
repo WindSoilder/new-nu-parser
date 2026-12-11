@@ -1068,6 +1068,28 @@ impl Parser {
 
         if is_table {
             let header = items.remove(0);
+            let header_len = self.compiler.get_list(header).items.len();
+            let mut cols = vec![vec![]; header_len];
+
+            // make items to be column oriented.
+            for row in items {
+                if !matches!(self.compiler.get_node(row), AstNode::List(_)) {
+                    self.error_on_node("tables require a list for each row", row)
+                } else {
+                    let row_items = &self.compiler.get_list(row).items;
+                    if row_items.len() != header_len {
+                        self.error_on_node(
+                            "table row must have the same number of items as the header",
+                            row,
+                        )
+                    } else {
+                        for (indx, col) in row_items.iter().enumerate() {
+                            cols[indx].push(*col)
+                        }
+                    }
+                }
+            }
+
             self.compiler.tables.push(Table::new(header, items));
             self.create_node(
                 AstNode::Table(TableId::new(self.compiler.tables.len() - 1)),
