@@ -1509,7 +1509,7 @@ impl Parser {
                             short: short_name,
                         },
                         name_span.start,
-                        param_span_end
+                        param_span_end,
                     )
                 } else if is_flag_param {
                     self.create_node(

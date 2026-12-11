@@ -4,7 +4,7 @@ use std::process::exit;
 
 use new_nu_parser::compiler::{Compiler, Spanned};
 use new_nu_parser::ir_generator::IrGenerator;
-use new_nu_parser::lexer::{lex, LexError};
+use new_nu_parser::lexer::{LexError, lex};
 use new_nu_parser::parser::Parser;
 use new_nu_parser::resolver::Resolver;
 use new_nu_parser::typechecker::Typechecker;

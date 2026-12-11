@@ -59,7 +59,7 @@ pub mod marker {
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct TypeDecl;
-    
+
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct Builtin;
 }

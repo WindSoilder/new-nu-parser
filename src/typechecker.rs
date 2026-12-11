@@ -464,7 +464,7 @@ impl<'a> Typechecker<'a> {
                     } else if all_numbers {
                         self.push_type(Type::List(NUMBER_TYPE))
                     } else {
-                         self.create_oneof(item_types)
+                        self.create_oneof(item_types)
                     }
                 } else {
                     LIST_ANY_TYPE

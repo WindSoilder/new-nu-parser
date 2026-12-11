@@ -1,15 +1,14 @@
 mod declaration;
 mod def;
-mod use_;
 mod prelude;
 mod signature;
+mod use_;
 use crate::id::BlockId;
 use nu_protocol::DeprecationEntry;
 use prelude::*;
 
 pub use def::Def;
 pub use use_::Use;
-
 
 pub trait Command: CommandClone {
     fn name(&self) -> &str;
@@ -67,5 +66,5 @@ impl Clone for Box<dyn Command> {
     }
 }
 
-pub use declaration::{Declaration, DeclarationInfo, Flag, SwitchFlag, CustomInfo};
+pub use declaration::{CustomInfo, Declaration, DeclarationInfo, Flag, SwitchFlag};
 pub(crate) use signature::Signature;

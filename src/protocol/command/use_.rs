@@ -1,8 +1,6 @@
 use super::prelude::*;
 use crate::typechecker::Type;
-use nu_protocol::{
-    engine::CommandType,
-};
+use nu_protocol::engine::CommandType;
 
 #[derive(Clone)]
 pub struct Use;
@@ -59,7 +57,7 @@ This command is a parser keyword. For details, check:
         _call: &Call,
         _input: PipelineData,
     ) -> Result<PipelineData, ShellError> {
-        unimplemented!(); 
+        unimplemented!();
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
