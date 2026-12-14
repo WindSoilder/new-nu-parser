@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::compiler::Compiler;
 use crate::errors::{Severity, SourceError};
-use crate::id::{AllOfId, NodeId, OneOfId, RecordTypeId, TypeDeclId, TypeId, TypeVarId};
+use crate::id::{
+    AllOfId, NodeId, OneOfId, RecordTypeId, TableTypeId, TypeDeclId, TypeId, TypeVarId,
+};
 use crate::parser::AstNode;
 use crate::resolver::{Decl, ResolvedArg, ResolvedParam, TypeDecl};
 use std::cmp::Ordering;
@@ -51,6 +53,7 @@ pub enum Type {
     List(TypeId),
     Stream(TypeId),
     Record(RecordTypeId),
+    Table(TableTypeId),
     /// Union type. OneOf types should not be nested and should have at least two elements.
     /// They can contain allof types.
     OneOf(OneOfId),
@@ -108,6 +111,8 @@ pub struct Typechecker<'a> {
     /// Record fields used for `RecordType`. Each value in this vector matches with the index in RecordTypeId.
     /// The individual field lists are stored sorted by field name.
     pub record_types: Vec<Vec<(NodeId, TypeId)>>,
+    /// Types used for `Table`. Each value in this vector matches with the index in TableTypeId.
+    pub table_types: Vec<Vec<(NodeId, TypeId)>>,
     /// Types used for `OneOf`. Each value in this vector matches with the index in OneOfId.
     pub oneof_types: Vec<HashSet<TypeId>>,
     /// Types used for `AllOf`. Each value in this vector matches with the index in AllOfId.
@@ -149,6 +154,7 @@ impl<'a> Typechecker<'a> {
             ],
             node_types: vec![UNKNOWN_TYPE; compiler.ast_nodes.len()],
             record_types: Vec::new(),
+            table_types: Vec::new(),
             oneof_types: Vec::new(),
             allof_types: Vec::new(),
             type_vars: Vec::new(),
@@ -432,6 +438,24 @@ impl<'a> Typechecker<'a> {
             AstNode::Float => FLOAT_TYPE,
             AstNode::True | AstNode::False => BOOL_TYPE,
             AstNode::String => STRING_TYPE,
+            AstNode::Table(_) => {
+                let table = self.compiler.get_table(node_id);
+                let mut field_types = Vec::new();
+                let header = self.compiler.get_list(table.header);
+
+                for (col_index, one_head) in header.items.iter().enumerate() {
+                    let mut col_types = HashSet::new();
+                    for row in table.cols[col_index].iter() {
+                        self.typecheck_expr(*row, TOP_TYPE);
+                        col_types.insert(self.type_id_of(*row));
+                    }
+                    field_types.push((*one_head, self.create_oneof(col_types)));
+                }
+                field_types.sort_by_cached_key(|(name, _)| self.compiler.get_span_contents(*name));
+
+                self.table_types.push(field_types);
+                self.push_type(Type::Table(TableTypeId::new(self.table_types.len() - 1)))
+            }
             AstNode::List(_) => {
                 let items = self.compiler.get_list(node_id);
                 let mut item_types = HashSet::new();
@@ -1259,6 +1283,14 @@ impl<'a> Typechecker<'a> {
                     self.push_type(Type::Stream(new_elem))
                 }
             }
+            Type::Table(table_type_id) => {
+                let mut columns = self.table_types[table_type_id.get()].clone();
+                for (_, ty) in columns.iter_mut() {
+                    *ty = self.subst(*ty, substs);
+                }
+                self.table_types.push(columns);
+                self.push_type(Type::Table(TableTypeId::new(self.table_types.len() - 1)))
+            }
             Type::Record(record_type_id) => {
                 let mut fields = self.record_types[record_type_id.get()].clone();
                 for (_, ty) in fields.iter_mut() {
@@ -1529,6 +1561,23 @@ impl<'a> Typechecker<'a> {
                     self.push_type(Type::Stream(new_inner))
                 }
             }
+            Type::Table(table_type_id) => {
+                let mut changed = false;
+                let mut columns = self.table_types[table_type_id.get()].clone();
+                for (_, ty) in columns.iter_mut() {
+                    let res = self.eliminate_type_vars(*ty, max_var, use_lower);
+                    if res != *ty {
+                        *ty = res;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.table_types.push(columns);
+                    self.push_type(Type::Table(TableTypeId::new(self.table_types.len() - 1)))
+                } else {
+                    ty_id
+                }
+            }
             Type::Record(record_type_id) => {
                 let mut changed = false;
                 let mut fields = self.record_types[record_type_id.get()].clone();
@@ -1605,6 +1654,22 @@ impl<'a> Typechecker<'a> {
             }
             Type::Stream(subtype_id) => {
                 format!("stream<{}>", self.type_to_string(*subtype_id))
+            }
+            Type::Table(id) => {
+                let mut fmt = "table<".to_string();
+                let columns = &self.table_types[id.get()];
+                for (name, ty) in columns {
+                    fmt += &String::from_utf8_lossy(self.compiler.get_span_contents(*name));
+                    fmt += ": ";
+                    fmt += &self.type_to_string(*ty);
+                    fmt += ", ";
+                }
+                if !columns.is_empty() {
+                    fmt.pop();
+                    fmt.pop();
+                }
+                fmt.push('>');
+                fmt
             }
             Type::Record(id) => {
                 let mut fmt = "record<".to_string();

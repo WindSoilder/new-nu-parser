@@ -49,6 +49,8 @@ pub mod marker {
     pub struct RecordType;
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct TableType;
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct OneOf;
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,6 +84,7 @@ pub type StringInterpId = Id<marker::StringInterp>;
 pub type TypeId = Id<marker::Type>;
 pub type TypeVarId = Id<marker::TypeVar>;
 pub type RecordTypeId = Id<marker::RecordType>;
+pub type TableTypeId = Id<marker::TableType>;
 pub type OneOfId = Id<marker::OneOf>;
 pub type AllOfId = Id<marker::AllOf>;
 

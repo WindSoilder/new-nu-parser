@@ -99,12 +99,12 @@ impl List {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     pub header: NodeId,
-    pub rows: Vec<NodeId>,
+    pub cols: Vec<Vec<NodeId>>,
 }
 
 impl Table {
-    pub fn new(header: NodeId, rows: Vec<NodeId>) -> Self {
-        Self { header, rows }
+    pub fn new(header: NodeId, cols: Vec<Vec<NodeId>>) -> Self {
+        Self { header, cols }
     }
 }
 
@@ -1090,7 +1090,7 @@ impl Parser {
                 }
             }
 
-            self.compiler.tables.push(Table::new(header, items));
+            self.compiler.tables.push(Table::new(header, cols));
             self.create_node(
                 AstNode::Table(TableId::new(self.compiler.tables.len() - 1)),
                 span_start,

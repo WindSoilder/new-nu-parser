@@ -210,10 +210,16 @@ impl Compiler {
                 AstNode::List(list_id) => Some(display_nodes(&self.lists[list_id.get()].items)),
                 AstNode::Table(table_id) => {
                     let table = &self.tables[table_id.get()];
+                    let row_count = table.cols.first().map_or(0, Vec::len);
+                    let rows: Vec<usize> = (0..row_count).collect();
                     Some(format!(
                         "header: {}, rows: {}",
                         table.header.get(),
-                        display_nodes(&table.rows)
+                        display_items(&rows, |&row| {
+                            let cells: Vec<NodeId> =
+                                table.cols.iter().map(|col| col[row]).collect();
+                            format!("[{}]", display_nodes(&cells))
+                        })
                     ))
                 }
                 AstNode::Record(record_id) => {

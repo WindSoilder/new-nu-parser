@@ -64,8 +64,8 @@ Right now, for example, bad_text produces duplicate errors while bad_items is no
 
 Relevant tests:
 
-- typecheck_bidirectional.nu
-- typecheck_collections.nu
+- typecheck_bidirectional.nu (Done)
+- typecheck_collections.nu (Done)
 - typecheck_nested_types.nu
 
 Tasks:

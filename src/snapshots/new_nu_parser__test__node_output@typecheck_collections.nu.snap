@@ -1,0 +1,131 @@
+---
+source: src/test.rs
+expression: evaluate_example(path)
+input_file: tests/typecheck_collections.nu
+---
+==== COMPILER ====
+0: Variable (45 to 49) "ints"
+1: Int (53 to 54) "1"
+2: Int (56 to 57) "2"
+3: Int (59 to 60) "3"
+4: List(ListId(0)) (52 to 60) - sub_nodes: 1,2,3
+5: PipeElement { expr: NodeId(4), redirection: None } (52 to 61)
+6: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(5), is_mutable: false } (41 to 61)
+7: Variable (66 to 73) "numbers"
+8: Int (77 to 78) "1"
+9: Float (80 to 83) "2.5"
+10: List(ListId(1)) (76 to 83) - sub_nodes: 8,9
+11: PipeElement { expr: NodeId(10), redirection: None } (76 to 84)
+12: Let { variable_name: NodeId(7), ty: None, initializer: NodeId(11), is_mutable: false } (62 to 84)
+13: Variable (142 to 149) "records"
+14: String (154 to 155) "a"
+15: Int (157 to 158) "1"
+16: Record(RecordId(0)) (153 to 159) - sub_nodes: pairs: 14: 15
+17: String (162 to 163) "a"
+18: Int (165 to 166) "2"
+19: String (168 to 169) "b"
+20: String (171 to 178) ""extra""
+21: Record(RecordId(1)) (161 to 179) - sub_nodes: pairs: 17: 18,19: 20
+22: List(ListId(2)) (152 to 179) - sub_nodes: 16,21
+23: PipeElement { expr: NodeId(22), redirection: None } (152 to 180)
+24: Let { variable_name: NodeId(13), ty: None, initializer: NodeId(23), is_mutable: false } (138 to 180)
+25: Variable (255 to 260) "mixed"
+26: Int (264 to 265) "1"
+27: String (267 to 272) ""two""
+28: List(ListId(3)) (263 to 272) - sub_nodes: 26,27
+29: PipeElement { expr: NodeId(28), redirection: None } (263 to 273)
+30: Let { variable_name: NodeId(25), ty: None, initializer: NodeId(29), is_mutable: false } (251 to 273)
+31: Variable (322 to 327) "table"
+32: String (332 to 333) "a"
+33: String (335 to 336) "b"
+34: List(ListId(4)) (331 to 336) - sub_nodes: 32,33
+35: Int (340 to 341) "1"
+36: String (343 to 348) ""one""
+37: List(ListId(5)) (339 to 348) - sub_nodes: 35,36
+38: Int (352 to 353) "2"
+39: String (355 to 360) ""two""
+40: List(ListId(6)) (351 to 360) - sub_nodes: 38,39
+41: Table(TableId(0)) (330 to 361) - sub_nodes: header: 34, rows: [35,36],[38,39]
+42: PipeElement { expr: NodeId(41), redirection: None } (330 to 362)
+43: Let { variable_name: NodeId(31), ty: None, initializer: NodeId(42), is_mutable: false } (318 to 362)
+44: Variable (367 to 383) "table_mixed_type"
+45: String (388 to 389) "a"
+46: String (391 to 392) "b"
+47: List(ListId(7)) (387 to 392) - sub_nodes: 45,46
+48: Int (396 to 397) "1"
+49: Int (399 to 400) "3"
+50: List(ListId(8)) (395 to 400) - sub_nodes: 48,49
+51: Int (404 to 405) "2"
+52: String (407 to 412) ""two""
+53: List(ListId(9)) (403 to 412) - sub_nodes: 51,52
+54: Table(TableId(1)) (386 to 413) - sub_nodes: header: 47, rows: [48,49],[51,52]
+55: PipeElement { expr: NodeId(54), redirection: None } (386 to 414)
+56: Let { variable_name: NodeId(44), ty: None, initializer: NodeId(55), is_mutable: false } (363 to 414)
+57: Block(BlockId(0)) (0 to 415) - sub_nodes: 6,12,24,30,43,56
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(57)
+  variables: [ ints: NodeId(0), mixed: NodeId(25), numbers: NodeId(7), records: NodeId(13), table: NodeId(31), table_mixed_type: NodeId(44) ]
+==== TYPES ====
+0: list<int>
+1: int
+2: int
+3: int
+4: list<int>
+5: list<int>
+6: ()
+7: list<number>
+8: int
+9: float
+10: list<number>
+11: list<number>
+12: ()
+13: record<a: int, b: string>
+14: unknown
+15: int
+16: record<a: int>
+17: unknown
+18: int
+19: unknown
+20: string
+21: record<a: int, b: string>
+22: record<a: int, b: string>
+23: record<a: int, b: string>
+24: ()
+25: oneof<int, string>
+26: int
+27: string
+28: oneof<int, string>
+29: oneof<int, string>
+30: ()
+31: table<a: int, b: string>
+32: unknown
+33: unknown
+34: unknown
+35: int
+36: string
+37: unknown
+38: int
+39: string
+40: unknown
+41: table<a: int, b: string>
+42: table<a: int, b: string>
+43: ()
+44: table<a: int, b: oneof<int, string>>
+45: unknown
+46: unknown
+47: unknown
+48: int
+49: int
+50: unknown
+51: int
+52: string
+53: unknown
+54: table<a: int, b: oneof<int, string>>
+55: table<a: int, b: oneof<int, string>>
+56: ()
+57: ()
+==== IR ====
+register_count: 0
+file_count: 0
+==== IR ERRORS ====
+Error (NodeId 6): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(5), is_mutable: false } not suported yet

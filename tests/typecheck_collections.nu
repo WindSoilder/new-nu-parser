@@ -10,3 +10,4 @@ let mixed = [1, "two"]
 
 # Roadmap: infer table<a: int, b: string>.
 let table = [[a, b]; [1, "one"], [2, "two"]]
+let table_mixed_type = [[a, b]; [1, 3], [2, "two"]]

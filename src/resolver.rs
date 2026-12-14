@@ -443,8 +443,10 @@ impl<'a> Resolver<'a> {
             AstNode::Table(_) => {
                 let table = self.compiler.get_table(node_id);
                 self.resolve_node(table.header);
-                for row in &table.rows {
-                    self.resolve_node(*row);
+                for col in &table.cols {
+                    for row in col {
+                        self.resolve_node(*row);
+                    }
                 }
             }
             AstNode::Record(_) => {
