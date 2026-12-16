@@ -11,3 +11,8 @@ let mixed = [1, "two"]
 # Roadmap: infer table<a: int, b: string>.
 let table = [[a, b]; [1, "one"], [2, "two"]]
 let table_mixed_type = [[a, b]; [1, 3], [2, "two"]]
+
+# check against the expected type.
+let invalid_ints: list<int> = [1, "str"]
+let invalid_record: record<a: int, b: string> = {a: 1, b: 2}
+let invalid_table: table<a: int, b: string> = [[a, b]; [1, "one"], [2, 3]]

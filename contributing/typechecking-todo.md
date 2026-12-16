@@ -66,7 +66,7 @@ Relevant tests:
 
 - typecheck_bidirectional.nu (Done)
 - typecheck_collections.nu (Done)
-- typecheck_nested_types.nu
+- typecheck_nested_types.nu (TBD: handle for more nested items)
 
 Tasks:
 

@@ -111,7 +111,7 @@ pub struct Typechecker<'a> {
     /// Record fields used for `RecordType`. Each value in this vector matches with the index in RecordTypeId.
     /// The individual field lists are stored sorted by field name.
     pub record_types: Vec<Vec<(NodeId, TypeId)>>,
-    /// Types used for `Table`. Each value in this vector matches with the index in TableTypeId.
+    /// Types used for `TableType`. Each value in this vector matches with the index in TableTypeId.
     pub table_types: Vec<Vec<(NodeId, TypeId)>>,
     /// Types used for `OneOf`. Each value in this vector matches with the index in OneOfId.
     pub oneof_types: Vec<HashSet<TypeId>>,
@@ -483,6 +483,12 @@ impl<'a> Typechecker<'a> {
                         item_types.insert(self.type_id_of(*item_id));
                     }
 
+                    // let item_types_string = item_types
+                    //     .iter()
+                    //     .map(|ty_id| self.type_to_string(*ty_id))
+                    //     .collect::<Vec<_>>()
+                    //     .join(", ");
+                    // println!("all item types: {:?}", item_types_string);
                     if all_same {
                         self.push_type(Type::List(self.type_id_of(*first_id)))
                     } else if all_numbers {
@@ -1068,7 +1074,15 @@ impl<'a> Typechecker<'a> {
             AstNode::RecordType {
                 fields,
                 optional: _, // TODO handle optional record types
+            }
+            | AstNode::TableType {
+                fields,
+                optional: _,
             } => {
+                let is_record = matches!(
+                    self.compiler.ast_nodes[node_id.get()],
+                    AstNode::RecordType { .. }
+                );
                 let field_nodes = self.compiler.get_params(fields);
                 let mut fields = field_nodes
                     .nodes
@@ -1098,8 +1112,13 @@ impl<'a> Typechecker<'a> {
                 // Store fields sorted by name
                 fields.sort_by_cached_key(|(name, _)| self.compiler.get_span_contents(*name));
 
-                self.record_types.push(fields);
-                self.push_type(Type::Record(RecordTypeId::new(self.record_types.len() - 1)))
+                if is_record {
+                    self.record_types.push(fields);
+                    self.push_type(Type::Record(RecordTypeId::new(self.record_types.len() - 1)))
+                } else {
+                    self.table_types.push(fields);
+                    self.push_type(Type::Table(TableTypeId::new(self.table_types.len() - 1)))
+                }
             }
             _ => {
                 self.error(
@@ -1832,6 +1851,13 @@ impl<'a> Typechecker<'a> {
         if flattened.is_empty() {
             return BOTTOM_TYPE;
         }
+        // TODO: remove the debug
+        let flattened_string = flattened
+            .iter()
+            .map(|ty| self.type_to_string(*ty))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("Creating oneof with types: {}", flattened_string);
 
         let mut simple_types = HashSet::<TypeId>::new();
         let mut list_elems = HashSet::new();
@@ -1842,6 +1868,8 @@ impl<'a> Typechecker<'a> {
             }
 
             let ty = self.types[ty_id.get()];
+        // TODO: remove the debug
+            println!("dealing with type: {}, {:?}", self.type_to_string(ty_id), ty);
 
             if ty == Type::Int && simple_types.contains(&FLOAT_TYPE) {
                 simple_types.remove(&FLOAT_TYPE);

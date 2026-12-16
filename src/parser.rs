@@ -233,6 +233,11 @@ pub enum AstNode {
         fields: NodeId,
         optional: bool,
     },
+    TableType {
+        /// Contains [AstNode::Params]
+        fields: NodeId,
+        optional: bool,
+    },
     Variable,
 
     // Booleans
@@ -1665,7 +1670,8 @@ impl Parser {
             let name = self.identifier();
             let name_text = self.compiler.get_span_contents(name);
 
-            if name_text == b"record" {
+            if name_text == b"record" || name_text == b"table" {
+                let is_record = name_text == b"record";
                 let fields = self.signature_params(ParamsContext::Angles);
                 let optional = if self.is_question_mark() {
                     // We have an optional type
@@ -1675,11 +1681,19 @@ impl Parser {
                     false
                 };
                 let span_end = self.position();
-                return self.create_node(
-                    AstNode::RecordType { fields, optional },
-                    span.start,
-                    span_end,
-                );
+                if is_record {
+                    return self.create_node(
+                        AstNode::RecordType { fields, optional },
+                        span.start,
+                        span_end,
+                    );
+                } else {
+                    return self.create_node(
+                        AstNode::TableType { fields, optional },
+                        span.start,
+                        span_end,
+                    );
+                }
             }
 
             let mut args = None;
