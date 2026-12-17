@@ -1,0 +1,288 @@
+---
+source: src/test.rs
+expression: evaluate_example(path)
+input_file: tests/typecheck_nested_types.nu
+---
+==== COMPILER ====
+0: Variable (4 to 10) "matrix"
+1: Name (12 to 16) "list"
+2: Name (17 to 21) "list"
+3: Name (22 to 25) "int"
+4: Type { name: NodeId(3), args: None, optional: false } (22 to 25)
+5: TypeArgs(TypeArgsId(0)) (21 to 26) - sub_nodes: 4
+6: Type { name: NodeId(2), args: Some(NodeId(5)), optional: false } (17 to 21)
+7: TypeArgs(TypeArgsId(1)) (16 to 27) - sub_nodes: 6
+8: Type { name: NodeId(1), args: Some(NodeId(7)), optional: false } (12 to 16)
+9: Int (32 to 33) "1"
+10: Int (35 to 36) "2"
+11: List(ListId(0)) (31 to 36) - sub_nodes: 9,10
+12: Int (40 to 41) "3"
+13: Int (43 to 44) "4"
+14: List(ListId(1)) (39 to 44) - sub_nodes: 12,13
+15: List(ListId(2)) (30 to 45) - sub_nodes: 11,14
+16: PipeElement { expr: NodeId(15), redirection: None } (30 to 46)
+17: Let { variable_name: NodeId(0), ty: Some(NodeId(8)), initializer: NodeId(16), is_mutable: false } (0 to 46)
+18: Variable (52 to 58) "config"
+19: Name (60 to 66) "record"
+20: Name (67 to 71) "name"
+21: Name (73 to 79) "string"
+22: Type { name: NodeId(21), args: None, optional: false } (73 to 79)
+23: PosParam { name: NodeId(20), ty: Some(NodeId(22)), custom_completion: None, default: None, is_optional: false } (67 to 79)
+24: Name (81 to 88) "options"
+25: Name (90 to 96) "record"
+26: Name (97 to 104) "retries"
+27: Name (106 to 109) "int"
+28: Type { name: NodeId(27), args: None, optional: false } (106 to 109)
+29: PosParam { name: NodeId(26), ty: Some(NodeId(28)), custom_completion: None, default: None, is_optional: false } (97 to 109)
+30: Params(ParamsId(0)) (96 to 110) - sub_nodes: 29
+31: RecordType { fields: NodeId(30), optional: false } (90 to 110)
+32: PosParam { name: NodeId(24), ty: Some(NodeId(31)), custom_completion: None, default: None, is_optional: false } (81 to 110)
+33: Name (112 to 116) "tags"
+34: Name (118 to 122) "list"
+35: Name (123 to 129) "string"
+36: Type { name: NodeId(35), args: None, optional: false } (123 to 129)
+37: TypeArgs(TypeArgsId(2)) (122 to 130) - sub_nodes: 36
+38: Type { name: NodeId(34), args: Some(NodeId(37)), optional: false } (118 to 122)
+39: PosParam { name: NodeId(33), ty: Some(NodeId(38)), custom_completion: None, default: None, is_optional: false } (112 to 122)
+40: Params(ParamsId(1)) (66 to 131) - sub_nodes: 23,32,39
+41: RecordType { fields: NodeId(40), optional: false } (60 to 132)
+42: String (138 to 142) "name"
+43: String (144 to 152) ""parser""
+44: String (156 to 163) "options"
+45: String (166 to 173) "retries"
+46: Int (175 to 176) "3"
+47: Record(RecordId(0)) (165 to 177) - sub_nodes: pairs: 45: 46
+48: String (181 to 185) "tags"
+49: String (188 to 194) ""rust""
+50: String (196 to 205) ""nushell""
+51: List(ListId(3)) (187 to 205) - sub_nodes: 49,50
+52: Record(RecordId(1)) (134 to 209) - sub_nodes: pairs: 42: 43,44: 47,48: 51
+53: PipeElement { expr: NodeId(52), redirection: None } (134 to 209)
+54: Let { variable_name: NodeId(18), ty: Some(NodeId(41)), initializer: NodeId(53), is_mutable: false } (48 to 209)
+55: Variable (277 to 287) "bad_matrix"
+56: Name (289 to 293) "list"
+57: Name (294 to 298) "list"
+58: Name (299 to 302) "int"
+59: Type { name: NodeId(58), args: None, optional: false } (299 to 302)
+60: TypeArgs(TypeArgsId(3)) (298 to 303) - sub_nodes: 59
+61: Type { name: NodeId(57), args: Some(NodeId(60)), optional: false } (294 to 298)
+62: TypeArgs(TypeArgsId(4)) (293 to 304) - sub_nodes: 61
+63: Type { name: NodeId(56), args: Some(NodeId(62)), optional: false } (289 to 293)
+64: Int (309 to 310) "1"
+65: Int (312 to 313) "2"
+66: List(ListId(4)) (308 to 313) - sub_nodes: 64,65
+67: String (317 to 324) ""three""
+68: List(ListId(5)) (316 to 324) - sub_nodes: 67
+69: List(ListId(6)) (307 to 325) - sub_nodes: 66,68
+70: PipeElement { expr: NodeId(69), redirection: None } (307 to 326)
+71: Let { variable_name: NodeId(55), ty: Some(NodeId(63)), initializer: NodeId(70), is_mutable: false } (273 to 326)
+72: Variable (383 to 393) "bad_config"
+73: Name (395 to 401) "record"
+74: Name (402 to 406) "name"
+75: Name (408 to 414) "string"
+76: Type { name: NodeId(75), args: None, optional: false } (408 to 414)
+77: PosParam { name: NodeId(74), ty: Some(NodeId(76)), custom_completion: None, default: None, is_optional: false } (402 to 414)
+78: Name (416 to 423) "options"
+79: Name (425 to 431) "record"
+80: Name (432 to 439) "retries"
+81: Name (441 to 444) "int"
+82: Type { name: NodeId(81), args: None, optional: false } (441 to 444)
+83: PosParam { name: NodeId(80), ty: Some(NodeId(82)), custom_completion: None, default: None, is_optional: false } (432 to 444)
+84: Params(ParamsId(2)) (431 to 445) - sub_nodes: 83
+85: RecordType { fields: NodeId(84), optional: false } (425 to 445)
+86: PosParam { name: NodeId(78), ty: Some(NodeId(85)), custom_completion: None, default: None, is_optional: false } (416 to 445)
+87: Name (447 to 451) "tags"
+88: Name (453 to 457) "list"
+89: Name (458 to 464) "string"
+90: Type { name: NodeId(89), args: None, optional: false } (458 to 464)
+91: TypeArgs(TypeArgsId(5)) (457 to 465) - sub_nodes: 90
+92: Type { name: NodeId(88), args: Some(NodeId(91)), optional: false } (453 to 457)
+93: PosParam { name: NodeId(87), ty: Some(NodeId(92)), custom_completion: None, default: None, is_optional: false } (447 to 457)
+94: Params(ParamsId(3)) (401 to 466) - sub_nodes: 77,86,93
+95: RecordType { fields: NodeId(94), optional: false } (395 to 467)
+96: String (473 to 477) "name"
+97: String (479 to 487) ""parser""
+98: String (491 to 498) "options"
+99: String (501 to 508) "retries"
+100: String (510 to 517) ""three""
+101: Record(RecordId(2)) (500 to 518) - sub_nodes: pairs: 99: 100
+102: String (522 to 526) "tags"
+103: String (529 to 535) ""rust""
+104: List(ListId(7)) (528 to 535) - sub_nodes: 103
+105: Record(RecordId(3)) (469 to 539) - sub_nodes: pairs: 96: 97,98: 101,102: 104
+106: PipeElement { expr: NodeId(105), redirection: None } (469 to 539)
+107: Let { variable_name: NodeId(72), ty: Some(NodeId(95)), initializer: NodeId(106), is_mutable: false } (379 to 539)
+108: Variable (597 to 614) "incomplete_config"
+109: Name (616 to 622) "record"
+110: Name (623 to 627) "name"
+111: Name (629 to 635) "string"
+112: Type { name: NodeId(111), args: None, optional: false } (629 to 635)
+113: PosParam { name: NodeId(110), ty: Some(NodeId(112)), custom_completion: None, default: None, is_optional: false } (623 to 635)
+114: Name (637 to 644) "options"
+115: Name (646 to 652) "record"
+116: Name (653 to 660) "retries"
+117: Name (662 to 665) "int"
+118: Type { name: NodeId(117), args: None, optional: false } (662 to 665)
+119: PosParam { name: NodeId(116), ty: Some(NodeId(118)), custom_completion: None, default: None, is_optional: false } (653 to 665)
+120: Params(ParamsId(4)) (652 to 666) - sub_nodes: 119
+121: RecordType { fields: NodeId(120), optional: false } (646 to 666)
+122: PosParam { name: NodeId(114), ty: Some(NodeId(121)), custom_completion: None, default: None, is_optional: false } (637 to 666)
+123: Params(ParamsId(5)) (622 to 667) - sub_nodes: 113,122
+124: RecordType { fields: NodeId(123), optional: false } (616 to 668)
+125: String (674 to 678) "name"
+126: String (680 to 688) ""parser""
+127: String (692 to 699) "options"
+128: Record(RecordId(4)) (701 to 703) - sub_nodes: pairs: 
+129: Record(RecordId(5)) (670 to 706) - sub_nodes: pairs: 125: 126,127: 128
+130: PipeElement { expr: NodeId(129), redirection: None } (670 to 706)
+131: Let { variable_name: NodeId(108), ty: Some(NodeId(124)), initializer: NodeId(130), is_mutable: false } (593 to 706)
+132: Block(BlockId(0)) (0 to 707) - sub_nodes: 17,54,71,107,131
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(132)
+  variables: [ bad_config: NodeId(72), bad_matrix: NodeId(55), config: NodeId(18), incomplete_config: NodeId(108), matrix: NodeId(0) ]
+==== TYPES ====
+0: list<list<int>>
+1: unknown
+2: unknown
+3: unknown
+4: int
+5: forbidden
+6: list<int>
+7: forbidden
+8: list<list<int>>
+9: int
+10: int
+11: list<int>
+12: int
+13: int
+14: list<int>
+15: list<list<int>>
+16: list<list<int>>
+17: ()
+18: record<name: string, options: record<retries: int>, tags: list<string>>
+19: unknown
+20: unknown
+21: unknown
+22: string
+23: unknown
+24: unknown
+25: unknown
+26: unknown
+27: unknown
+28: int
+29: unknown
+30: unknown
+31: record<retries: int>
+32: unknown
+33: unknown
+34: unknown
+35: unknown
+36: string
+37: forbidden
+38: list<string>
+39: unknown
+40: unknown
+41: record<name: string, options: record<retries: int>, tags: list<string>>
+42: unknown
+43: string
+44: unknown
+45: unknown
+46: int
+47: record<retries: int>
+48: unknown
+49: string
+50: string
+51: list<string>
+52: record<name: string, options: record<retries: int>, tags: list<string>>
+53: record<name: string, options: record<retries: int>, tags: list<string>>
+54: ()
+55: list<list<int>>
+56: unknown
+57: unknown
+58: unknown
+59: int
+60: forbidden
+61: list<int>
+62: forbidden
+63: list<list<int>>
+64: int
+65: int
+66: list<int>
+67: string
+68: list<string>
+69: list<oneof<list<int>, list<string>>>
+70: list<oneof<list<int>, list<string>>>
+71: ()
+72: record<name: string, options: record<retries: int>, tags: list<string>>
+73: unknown
+74: unknown
+75: unknown
+76: string
+77: unknown
+78: unknown
+79: unknown
+80: unknown
+81: unknown
+82: int
+83: unknown
+84: unknown
+85: record<retries: int>
+86: unknown
+87: unknown
+88: unknown
+89: unknown
+90: string
+91: forbidden
+92: list<string>
+93: unknown
+94: unknown
+95: record<name: string, options: record<retries: int>, tags: list<string>>
+96: unknown
+97: string
+98: unknown
+99: unknown
+100: string
+101: record<retries: string>
+102: unknown
+103: string
+104: list<string>
+105: record<name: string, options: record<retries: string>, tags: list<string>>
+106: record<name: string, options: record<retries: string>, tags: list<string>>
+107: ()
+108: record<name: string, options: record<retries: int>>
+109: unknown
+110: unknown
+111: unknown
+112: string
+113: unknown
+114: unknown
+115: unknown
+116: unknown
+117: unknown
+118: int
+119: unknown
+120: unknown
+121: record<retries: int>
+122: unknown
+123: unknown
+124: record<name: string, options: record<retries: int>>
+125: unknown
+126: string
+127: unknown
+128: record<>
+129: record<name: string, options: record<>>
+130: record<name: string, options: record<>>
+131: ()
+132: ()
+==== TYPE ERRORS ====
+Error (NodeId 69): Expected list<list<int>>, got list<oneof<list<int>, list<string>>>
+Error (NodeId 70): Expected list<list<int>>, got list<oneof<list<int>, list<string>>>
+Error (NodeId 105): Expected record<name: string, options: record<retries: int>, tags: list<string>>, got record<name: string, options: record<retries: string>, tags: list<string>>
+Error (NodeId 106): Expected record<name: string, options: record<retries: int>, tags: list<string>>, got record<name: string, options: record<retries: string>, tags: list<string>>
+Error (NodeId 129): Expected record<name: string, options: record<retries: int>>, got record<name: string, options: record<>>
+Error (NodeId 130): Expected record<name: string, options: record<retries: int>>, got record<name: string, options: record<>>
+==== IR ====
+register_count: 0
+file_count: 0
+==== IR ERRORS ====
+Error (NodeId 17): node Let { variable_name: NodeId(0), ty: Some(NodeId(8)), initializer: NodeId(16), is_mutable: false } not suported yet
