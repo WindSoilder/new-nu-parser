@@ -483,12 +483,6 @@ impl<'a> Typechecker<'a> {
                         item_types.insert(self.type_id_of(*item_id));
                     }
 
-                    // let item_types_string = item_types
-                    //     .iter()
-                    //     .map(|ty_id| self.type_to_string(*ty_id))
-                    //     .collect::<Vec<_>>()
-                    //     .join(", ");
-                    // println!("all item types: {:?}", item_types_string);
                     let elem_type = if all_same {
                         self.type_id_of(*first_id)
                     } else if all_numbers {
@@ -503,7 +497,6 @@ impl<'a> Typechecker<'a> {
             }
             AstNode::Record(_) => {
                 let pairs = &self.compiler.get_record(node_id).pairs;
-                // TODO take expected type into account
                 let mut field_types = pairs
                     .iter()
                     .map(|(name, value)| (*name, self.typecheck_expr(*value, TOP_TYPE)))
@@ -1392,6 +1385,9 @@ impl<'a> Typechecker<'a> {
 
                 let mut i = 0;
                 let mut j = 0;
+                if sub_fields.len() < supe_fields.len() {
+                    return false;
+                }
                 while i < sub_fields.len() && j < supe_fields.len() {
                     let (sub_name, sub_ty) = sub_fields[i];
                     let (supe_name, supe_ty) = supe_fields[j];
