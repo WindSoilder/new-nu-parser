@@ -64,9 +64,9 @@ Right now, for example, bad_text produces duplicate errors while bad_items is no
 
 Relevant tests:
 
-- typecheck_bidirectional.nu (Done)
-- typecheck_collections.nu (Done)
-- typecheck_nested_types.nu (TBD: handle for more nested items)
+- typecheck_bidirectional.nu (Partial)
+- typecheck_collections.nu (Partial)
+- typecheck_nested_types.nu (Partial)
 
 Tasks:
 
@@ -84,6 +84,17 @@ Tasks:
 - Add table inference after list and record joins are correct.
 
 The main current implementation is at typechecker.rs:435 (src/typechecker.rs:435).
+
+#### Remain:
+| Requirement | Status | Evidence |
+|---|---|---|
+| Pass expected type to every list item | ❌ | Only the first item receives expected_elem; remaining items receive TOP_TYPE at typechecker.rs:472. |
+| Empty list adopts expected type | ❌ | Empty lists still return LIST_ANY_TYPE at typechecker.rs:494. empty_items: list<int> = [] prints list<any>. |
+| Reject list<int> = [1, "two"] | ✅/partial | It is rejected, but only after synthesizing list<oneof<int, string>>. The error is emitted twice at wrapper nodes rather than once on "two". |
+| Infer mixed lists as list<oneof<int, string>> | ✅ | This now works through typechecker.rs:486. |
+| Correct common record type for lists | ❌ | [{a: 1}, {a: 2, b: "extra"}] currently becomes list<record<a: int, b: string>>; the expected common type is list<record<a: int>>. |
+| Propagate expected record field types | ❌ | Record values are all checked against TOP_TYPE at typechecker.rs:498; expected is ignored. |
+| Table inference | ✅/partial | Table columns are inferred at typechecker.rs:441, including union column types, but it rests on incomplete collection/record joining. |
 
 ### P0 — Fix record subtyping
 
