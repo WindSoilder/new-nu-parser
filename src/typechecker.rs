@@ -489,13 +489,14 @@ impl<'a> Typechecker<'a> {
                     //     .collect::<Vec<_>>()
                     //     .join(", ");
                     // println!("all item types: {:?}", item_types_string);
-                    if all_same {
-                        self.push_type(Type::List(self.type_id_of(*first_id)))
+                    let elem_type = if all_same {
+                        self.type_id_of(*first_id)
                     } else if all_numbers {
-                        self.push_type(Type::List(NUMBER_TYPE))
+                        NUMBER_TYPE
                     } else {
                         self.create_oneof(item_types)
-                    }
+                    };
+                    self.push_type(Type::List(elem_type))
                 } else {
                     LIST_ANY_TYPE
                 }
@@ -1851,16 +1852,8 @@ impl<'a> Typechecker<'a> {
         if flattened.is_empty() {
             return BOTTOM_TYPE;
         }
-        // TODO: remove the debug
-        let flattened_string = flattened
-            .iter()
-            .map(|ty| self.type_to_string(*ty))
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!("Creating oneof with types: {}", flattened_string);
 
         let mut simple_types = HashSet::<TypeId>::new();
-        let mut list_elems = HashSet::new();
         let mut record_fields = HashMap::<&[u8], (NodeId, HashSet<TypeId>)>::new();
         for ty_id in flattened {
             if simple_types.contains(&ty_id) {
@@ -1868,8 +1861,6 @@ impl<'a> Typechecker<'a> {
             }
 
             let ty = self.types[ty_id.get()];
-        // TODO: remove the debug
-            println!("dealing with type: {}, {:?}", self.type_to_string(ty_id), ty);
 
             if ty == Type::Int && simple_types.contains(&FLOAT_TYPE) {
                 simple_types.remove(&FLOAT_TYPE);
@@ -1890,9 +1881,6 @@ impl<'a> Typechecker<'a> {
                 Type::Float if simple_types.contains(&INT_TYPE) => {
                     simple_types.remove(&INT_TYPE);
                     simple_types.insert(NUMBER_TYPE);
-                }
-                Type::List(elem_ty) => {
-                    list_elems.insert(elem_ty);
                 }
                 Type::Record(rec_ty_id) => {
                     let new_fields = &self.record_types[rec_ty_id.get()];
@@ -1928,11 +1916,6 @@ impl<'a> Typechecker<'a> {
                     }
                 }
             }
-        }
-
-        if !list_elems.is_empty() {
-            let elem_oneof = self.create_oneof(list_elems);
-            simple_types.insert(self.push_type(Type::List(elem_oneof)));
         }
 
         if !record_fields.is_empty() {
@@ -2100,3 +2083,4 @@ impl<'a> Typechecker<'a> {
         self.create_oneof(inters)
     }
 }
+

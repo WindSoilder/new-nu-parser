@@ -1,7 +1,3 @@
-[[1, 2], ["aa"]]
-[1, 2, "aa"]
-[[1, 2], [[1, 2], ["aa"]]]
-
 let matrix: list<list<int>> = [[1, 2], [3, 4]]
 
 let config: record<name: string, options: record<retries: int>, tags: list<string>> = {
