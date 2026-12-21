@@ -459,11 +459,15 @@ impl<'a> Typechecker<'a> {
             AstNode::List(_) => {
                 let items = self.compiler.get_list(node_id);
                 let mut item_types = HashSet::new();
+                let mut is_all_list_of_records = true;
                 // TODO infer a union type instead
                 if let Some(first_id) = items.items.first() {
                     let expected_elem = self.extract_elem_type(expected);
                     self.typecheck_expr(*first_id, expected_elem.unwrap_or(TOP_TYPE));
                     let first_type = self.type_of(*first_id);
+                    if !matches!(first_type, Type::Record(_)) {
+                        is_all_list_of_records = false;
+                    }
                     item_types.insert(self.type_id_of(*first_id));
 
                     let mut all_numbers = self.is_type_compatible(first_type, Type::Number);
@@ -472,6 +476,9 @@ impl<'a> Typechecker<'a> {
                     for item_id in items.items.iter().skip(1) {
                         self.typecheck_expr(*item_id, TOP_TYPE);
                         let item_type = self.type_of(*item_id);
+                        if !matches!(item_type, Type::Record(_)) {
+                            is_all_list_of_records = false;
+                        }
 
                         if all_numbers && !self.is_type_compatible(item_type, Type::Number) {
                             all_numbers = false;
@@ -487,6 +494,8 @@ impl<'a> Typechecker<'a> {
                         self.type_id_of(*first_id)
                     } else if all_numbers {
                         NUMBER_TYPE
+                    } else if is_all_list_of_records {
+                        // self.create_allof(item_types)
                     } else {
                         self.create_oneof(item_types)
                     };
