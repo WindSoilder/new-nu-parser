@@ -495,7 +495,7 @@ impl<'a> Typechecker<'a> {
                     } else if all_numbers {
                         NUMBER_TYPE
                     } else if is_all_list_of_records {
-                        // self.create_allof(item_types)
+                        self.join_record_types(item_types)
                     } else {
                         self.create_oneof(item_types)
                     };
@@ -629,6 +629,34 @@ impl<'a> Typechecker<'a> {
         }
 
         ty_id
+    }
+
+    fn join_record_types(&mut self, types: HashSet<TypeId>) -> TypeId {
+        let record_count = types.len();
+        let mut common_fields = HashMap::<&[u8], (NodeId, Vec<TypeId>)>::new();
+
+        for ty in types {
+            let Type::Record(record_id) = self.types[ty.get()] else {
+                unreachable!("merge_list_of_record_types only accepts record types")
+            };
+            for (name, ty) in &self.record_types[record_id.get()] {
+                common_fields
+                    .entry(self.compiler.get_span_contents(*name))
+                    .and_modify(|(_, types)| types.push(*ty))
+                    .or_insert((*name, vec![*ty]));
+            }
+        }
+
+        let mut fields = common_fields
+            .into_values()
+            .filter(|(_, types)| types.len() == record_count)
+            .map(|(name, types)| (name, self.create_oneof(types.into_iter().collect())))
+            .collect::<Vec<_>>();
+        fields.sort_by_cached_key(|(name, _)| self.compiler.get_span_contents(*name));
+
+        let record_id = RecordTypeId::new(self.record_types.len());
+        self.record_types.push(fields);
+        self.push_type(Type::Record(record_id))
     }
 
     fn is_expr(&mut self, node_id: NodeId) -> bool {
@@ -2088,4 +2116,3 @@ impl<'a> Typechecker<'a> {
         self.create_oneof(inters)
     }
 }
-
