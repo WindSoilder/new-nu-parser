@@ -56,10 +56,22 @@ input_file: tests/typecheck_bidirectional.nu
 49: List(ListId(2)) (388 to 397) - sub_nodes: 47,48
 50: PipeElement { expr: NodeId(49), redirection: None } (388 to 398)
 51: Let { variable_name: NodeId(41), ty: Some(NodeId(46)), initializer: NodeId(50), is_mutable: false } (361 to 398)
-52: Block(BlockId(0)) (0 to 399) - sub_nodes: 3,7,13,25,34,40,51
+52: Variable (479 to 493) "bad_later_item"
+53: Name (495 to 499) "list"
+54: Name (500 to 503) "int"
+55: Type { name: NodeId(54), args: None, optional: false } (500 to 503)
+56: TypeArgs(TypeArgsId(3)) (499 to 504) - sub_nodes: 55
+57: Type { name: NodeId(53), args: Some(NodeId(56)), optional: false } (495 to 499)
+58: Int (508 to 509) "1"
+59: Int (511 to 512) "2"
+60: String (514 to 521) ""three""
+61: List(ListId(3)) (507 to 521) - sub_nodes: 58,59,60
+62: PipeElement { expr: NodeId(61), redirection: None } (507 to 522)
+63: Let { variable_name: NodeId(52), ty: Some(NodeId(57)), initializer: NodeId(62), is_mutable: false } (475 to 522)
+64: Block(BlockId(0)) (0 to 523) - sub_nodes: 3,7,...,51,63
 ==== SCOPE ====
-0: Frame Scope, node_id: NodeId(52)
-  variables: [ bad_items: NodeId(41), bad_text: NodeId(35), empty_items: NodeId(26), inferred_int: NodeId(0), inferred_string: NodeId(4), typed_items: NodeId(14), widened_number: NodeId(8) ]
+0: Frame Scope, node_id: NodeId(64)
+  variables: [ bad_items: NodeId(41), bad_later_item: NodeId(52), bad_text: NodeId(35), empty_items: NodeId(26), inferred_int: NodeId(0), inferred_string: NodeId(4), typed_items: NodeId(14), widened_number: NodeId(8) ]
 ==== TYPES ====
 0: int
 1: int
@@ -93,8 +105,8 @@ input_file: tests/typecheck_bidirectional.nu
 29: int
 30: forbidden
 31: list<int>
-32: list<any>
-33: list<any>
+32: list<int>
+33: list<int>
 34: ()
 35: string
 36: unknown
@@ -110,15 +122,26 @@ input_file: tests/typecheck_bidirectional.nu
 46: list<int>
 47: int
 48: string
-49: oneof<int, string>
-50: oneof<int, string>
+49: list<oneof<int, string>>
+50: list<oneof<int, string>>
 51: ()
-52: ()
+52: list<int>
+53: unknown
+54: unknown
+55: int
+56: forbidden
+57: list<int>
+58: int
+59: int
+60: string
+61: list<oneof<int, string>>
+62: list<oneof<int, string>>
+63: ()
+64: ()
 ==== TYPE ERRORS ====
 Error (NodeId 38): Expected string, got int
-Error (NodeId 39): Expected string, got int
-Error (NodeId 49): Expected list<int>, got oneof<int, string>
-Error (NodeId 50): Expected list<int>, got oneof<int, string>
+Error (NodeId 48): Expected int, got string
+Error (NodeId 60): Expected int, got string
 ==== IR ====
 register_count: 0
 file_count: 0

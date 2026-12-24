@@ -432,6 +432,7 @@ impl<'a> Typechecker<'a> {
     }
 
     fn typecheck_expr(&mut self, node_id: NodeId, expected: TypeId) -> TypeId {
+        let error_count = self.errors.len();
         let ty_id = match self.compiler.ast_nodes[node_id.get()] {
             AstNode::Null => NOTHING_TYPE,
             AstNode::Int => INT_TYPE,
@@ -442,14 +443,30 @@ impl<'a> Typechecker<'a> {
                 let table = self.compiler.get_table(node_id);
                 let mut field_types = Vec::new();
                 let header = self.compiler.get_list(table.header);
+                let expected_columns = match self.types[expected.get()] {
+                    Type::Table(table_id) => self.table_types[table_id.get()].clone(),
+                    _ => Vec::new(),
+                };
 
                 for (col_index, one_head) in header.items.iter().enumerate() {
+                    let expected_column = expected_columns
+                        .iter()
+                        .find(|(name, _)| {
+                            self.compiler.get_span_contents(*name)
+                                == self.compiler.get_span_contents(*one_head)
+                        })
+                        .map_or(TOP_TYPE, |(_, ty)| *ty);
                     let mut col_types = HashSet::new();
                     for row in table.cols[col_index].iter() {
-                        self.typecheck_expr(*row, TOP_TYPE);
+                        self.typecheck_expr(*row, expected_column);
                         col_types.insert(self.type_id_of(*row));
                     }
-                    field_types.push((*one_head, self.create_oneof(col_types)));
+                    let column_type = if col_types.is_empty() && expected_column != TOP_TYPE {
+                        expected_column
+                    } else {
+                        self.create_oneof(col_types)
+                    };
+                    field_types.push((*one_head, column_type));
                 }
                 field_types.sort_by_cached_key(|(name, _)| self.compiler.get_span_contents(*name));
 
@@ -458,12 +475,12 @@ impl<'a> Typechecker<'a> {
             }
             AstNode::List(_) => {
                 let items = self.compiler.get_list(node_id);
+                let expected_elem = self.extract_elem_type(expected).unwrap_or(TOP_TYPE);
                 let mut item_types = HashSet::new();
                 let mut is_all_list_of_records = true;
                 // TODO infer a union type instead
                 if let Some(first_id) = items.items.first() {
-                    let expected_elem = self.extract_elem_type(expected);
-                    self.typecheck_expr(*first_id, expected_elem.unwrap_or(TOP_TYPE));
+                    self.typecheck_expr(*first_id, expected_elem);
                     let first_type = self.type_of(*first_id);
                     if !matches!(first_type, Type::Record(_)) {
                         is_all_list_of_records = false;
@@ -474,7 +491,7 @@ impl<'a> Typechecker<'a> {
                     let mut all_same = true;
 
                     for item_id in items.items.iter().skip(1) {
-                        self.typecheck_expr(*item_id, TOP_TYPE);
+                        self.typecheck_expr(*item_id, expected_elem);
                         let item_type = self.type_of(*item_id);
                         if !matches!(item_type, Type::Record(_)) {
                             is_all_list_of_records = false;
@@ -500,6 +517,8 @@ impl<'a> Typechecker<'a> {
                         self.create_oneof(item_types)
                     };
                     self.push_type(Type::List(elem_type))
+                } else if matches!(self.types[expected.get()], Type::List(_)) {
+                    expected
                 } else {
                     LIST_ANY_TYPE
                 }
@@ -617,7 +636,10 @@ impl<'a> Typechecker<'a> {
         };
         self.set_node_type_id(node_id, ty_id);
 
-        if !self.constrain_subtype(ty_id, expected) {
+        // Using self.errors.len() == error_count
+        // to make sure that typechecker doesn't report duplicate errors.
+        // Because some errors maybe produced in recursive call.
+        if !self.constrain_subtype(ty_id, expected) && self.errors.len() == error_count {
             self.error(
                 format!(
                     "Expected {}, got {}",
@@ -1402,6 +1424,7 @@ impl<'a> Typechecker<'a> {
     }
 
     /// Check if `sub` is a subtype of `supe`
+    /// Here `sub` means actual/inferred type, `supe` means required/expected type.
     ///
     /// Returns `false` if there is a type mismatch, `true` otherwise
     /// TODO: return a Result with a message about constraints not being solvable or something
@@ -1416,15 +1439,50 @@ impl<'a> Typechecker<'a> {
             (Type::List(inner_sub), Type::List(inner_supe)) => {
                 self.constrain_subtype(inner_sub, inner_supe)
             }
+            (Type::Table(sub_table_id), Type::Table(supe_table_id)) => {
+                let sub_columns = self.table_types[sub_table_id.get()].clone();
+                let supe_columns = self.table_types[supe_table_id.get()].clone();
+
+                let mut i = 0;
+                let mut j = 0;
+                // e.g: table<a: int> is not a subtype of table<a: int, b: int>
+                if sub_columns.len() < supe_columns.len() {
+                    return false;
+                }
+                // columns are already sorted, so it's safe to check them in order
+                while i < sub_columns.len() && j < supe_columns.len() {
+                    let (sub_name, sub_ty) = sub_columns[i];
+                    let (supe_name, supe_ty) = supe_columns[j];
+                    match self
+                        .compiler
+                        .get_span_contents(sub_name)
+                        .cmp(self.compiler.get_span_contents(supe_name))
+                    {
+                        Ordering::Less => i += 1,
+                        Ordering::Greater => return false,
+                        Ordering::Equal => {
+                            if !self.constrain_subtype(sub_ty, supe_ty) {
+                                return false;
+                            }
+                            i += 1;
+                            j += 1;
+                        }
+                    }
+                }
+
+                j == supe_columns.len()
+            }
             (Type::Record(sub_rec_id), Type::Record(supe_rec_id)) => {
                 let sub_fields = self.record_types[sub_rec_id.get()].clone();
                 let supe_fields = self.record_types[supe_rec_id.get()].clone();
 
                 let mut i = 0;
                 let mut j = 0;
+                // e.g: record<a: int> is not a subtype of record<a: int, b: int>
                 if sub_fields.len() < supe_fields.len() {
                     return false;
                 }
+                // columns are already sorted, so it's safe to check them in order
                 while i < sub_fields.len() && j < supe_fields.len() {
                     let (sub_name, sub_ty) = sub_fields[i];
                     let (supe_name, supe_ty) = supe_fields[j];
@@ -1520,6 +1578,34 @@ impl<'a> Typechecker<'a> {
             (Type::Int | Type::Float | Type::Number, Type::Number) => true,
             (Type::List(inner_sub), Type::List(inner_supe)) => {
                 self.is_subtype(inner_sub, inner_supe)
+            }
+            (Type::Table(sub_table_id), Type::Table(supe_table_id)) => {
+                let sub_columns = &self.table_types[sub_table_id.get()];
+                let supe_columns = &self.table_types[supe_table_id.get()];
+
+                let mut i = 0;
+                let mut j = 0;
+                while i < sub_columns.len() && j < supe_columns.len() {
+                    let (sub_name, sub_ty) = sub_columns[i];
+                    let (supe_name, supe_ty) = supe_columns[j];
+                    match self
+                        .compiler
+                        .get_span_contents(sub_name)
+                        .cmp(self.compiler.get_span_contents(supe_name))
+                    {
+                        Ordering::Less => i += 1,
+                        Ordering::Greater => return false,
+                        Ordering::Equal => {
+                            if !self.is_subtype(sub_ty, supe_ty) {
+                                return false;
+                            }
+                            i += 1;
+                            j += 1;
+                        }
+                    }
+                }
+
+                j == supe_columns.len()
             }
             (Type::Record(sub_rec_id), Type::Record(supe_rec_id)) => {
                 let sub_fields = self.record_types[sub_rec_id.get()].clone();

@@ -102,13 +102,8 @@ input_file: tests/let_mismatch.nu
 45: ()
 ==== TYPE ERRORS ====
 Error (NodeId 15): Expected string, got int
-Error (NodeId 16): Expected string, got int
 Error (NodeId 27): Expected int, got string
-Error (NodeId 28): Expected list<int>, got list<string>
-Error (NodeId 29): Expected list<list<int>>, got list<list<string>>
-Error (NodeId 30): Expected list<list<int>>, got list<list<string>>
 Error (NodeId 42): Expected record<a: int>, got record<a: string>
-Error (NodeId 43): Expected record<a: int>, got record<a: string>
 ==== IR ====
 register_count: 0
 file_count: 0

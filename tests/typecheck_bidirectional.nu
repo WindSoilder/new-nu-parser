@@ -12,3 +12,6 @@ let bad_text: string = 42
 
 # EXPECT-ERROR: every item must satisfy list<int>.
 let bad_items: list<int> = [1, "two"]
+
+# EXPECT-ERROR: expected types flow to every item, not just the first two.
+let bad_later_item: list<int> = [1, 2, "three"]

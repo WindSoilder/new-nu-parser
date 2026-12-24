@@ -35,36 +35,111 @@ input_file: tests/typecheck_collections.nu
 28: List(ListId(3)) (263 to 272) - sub_nodes: 26,27
 29: PipeElement { expr: NodeId(28), redirection: None } (263 to 273)
 30: Let { variable_name: NodeId(25), ty: None, initializer: NodeId(29), is_mutable: false } (251 to 273)
-31: Variable (322 to 327) "table"
-32: String (332 to 333) "a"
-33: String (335 to 336) "b"
-34: List(ListId(4)) (331 to 336) - sub_nodes: 32,33
-35: Int (340 to 341) "1"
-36: String (343 to 348) ""one""
-37: List(ListId(5)) (339 to 348) - sub_nodes: 35,36
-38: Int (352 to 353) "2"
-39: String (355 to 360) ""two""
-40: List(ListId(6)) (351 to 360) - sub_nodes: 38,39
-41: Table(TableId(0)) (330 to 361) - sub_nodes: header: 34, rows: [35,36],[38,39]
-42: PipeElement { expr: NodeId(41), redirection: None } (330 to 362)
-43: Let { variable_name: NodeId(31), ty: None, initializer: NodeId(42), is_mutable: false } (318 to 362)
-44: Variable (367 to 383) "table_mixed_type"
-45: String (388 to 389) "a"
-46: String (391 to 392) "b"
-47: List(ListId(7)) (387 to 392) - sub_nodes: 45,46
-48: Int (396 to 397) "1"
-49: Int (399 to 400) "3"
-50: List(ListId(8)) (395 to 400) - sub_nodes: 48,49
-51: Int (404 to 405) "2"
-52: String (407 to 412) ""two""
-53: List(ListId(9)) (403 to 412) - sub_nodes: 51,52
-54: Table(TableId(1)) (386 to 413) - sub_nodes: header: 47, rows: [48,49],[51,52]
-55: PipeElement { expr: NodeId(54), redirection: None } (386 to 414)
-56: Let { variable_name: NodeId(44), ty: None, initializer: NodeId(55), is_mutable: false } (363 to 414)
-57: Block(BlockId(0)) (0 to 415) - sub_nodes: 6,12,24,30,43,56
+31: Variable (337 to 342) "table"
+32: String (347 to 348) "a"
+33: String (350 to 351) "b"
+34: List(ListId(4)) (346 to 351) - sub_nodes: 32,33
+35: Int (355 to 356) "1"
+36: String (358 to 363) ""one""
+37: List(ListId(5)) (354 to 363) - sub_nodes: 35,36
+38: Int (367 to 368) "2"
+39: String (370 to 375) ""two""
+40: List(ListId(6)) (366 to 375) - sub_nodes: 38,39
+41: Table(TableId(0)) (345 to 376) - sub_nodes: header: 34, rows: [35,36],[38,39]
+42: PipeElement { expr: NodeId(41), redirection: None } (345 to 377)
+43: Let { variable_name: NodeId(31), ty: None, initializer: NodeId(42), is_mutable: false } (333 to 377)
+44: Variable (382 to 398) "table_mixed_type"
+45: String (403 to 404) "a"
+46: String (406 to 407) "b"
+47: List(ListId(7)) (402 to 407) - sub_nodes: 45,46
+48: Int (411 to 412) "1"
+49: Int (414 to 415) "3"
+50: List(ListId(8)) (410 to 415) - sub_nodes: 48,49
+51: Int (419 to 420) "2"
+52: String (422 to 427) ""two""
+53: List(ListId(9)) (418 to 427) - sub_nodes: 51,52
+54: Table(TableId(1)) (401 to 428) - sub_nodes: header: 47, rows: [48,49],[51,52]
+55: PipeElement { expr: NodeId(54), redirection: None } (401 to 429)
+56: Let { variable_name: NodeId(44), ty: None, initializer: NodeId(55), is_mutable: false } (378 to 429)
+57: Variable (470 to 482) "invalid_ints"
+58: Name (484 to 488) "list"
+59: Name (489 to 492) "int"
+60: Type { name: NodeId(59), args: None, optional: false } (489 to 492)
+61: TypeArgs(TypeArgsId(0)) (488 to 493) - sub_nodes: 60
+62: Type { name: NodeId(58), args: Some(NodeId(61)), optional: false } (484 to 488)
+63: Int (497 to 498) "1"
+64: String (500 to 505) ""str""
+65: List(ListId(10)) (496 to 505) - sub_nodes: 63,64
+66: PipeElement { expr: NodeId(65), redirection: None } (496 to 506)
+67: Let { variable_name: NodeId(57), ty: Some(NodeId(62)), initializer: NodeId(66), is_mutable: false } (466 to 506)
+68: Variable (511 to 525) "invalid_record"
+69: Name (527 to 533) "record"
+70: Name (534 to 535) "a"
+71: Name (537 to 540) "int"
+72: Type { name: NodeId(71), args: None, optional: false } (537 to 540)
+73: PosParam { name: NodeId(70), ty: Some(NodeId(72)), custom_completion: None, default: None, is_optional: false } (534 to 540)
+74: Name (542 to 543) "b"
+75: Name (545 to 551) "string"
+76: Type { name: NodeId(75), args: None, optional: false } (545 to 551)
+77: PosParam { name: NodeId(74), ty: Some(NodeId(76)), custom_completion: None, default: None, is_optional: false } (542 to 551)
+78: Params(ParamsId(0)) (533 to 552) - sub_nodes: 73,77
+79: RecordType { fields: NodeId(78), optional: false } (527 to 553)
+80: String (556 to 557) "a"
+81: Int (559 to 560) "1"
+82: String (562 to 563) "b"
+83: Int (565 to 566) "2"
+84: Record(RecordId(2)) (555 to 567) - sub_nodes: pairs: 80: 81,82: 83
+85: PipeElement { expr: NodeId(84), redirection: None } (555 to 567)
+86: Let { variable_name: NodeId(68), ty: Some(NodeId(79)), initializer: NodeId(85), is_mutable: false } (507 to 567)
+87: Variable (635 to 648) "invalid_table"
+88: Name (650 to 655) "table"
+89: Name (656 to 657) "a"
+90: Name (659 to 662) "int"
+91: Type { name: NodeId(90), args: None, optional: false } (659 to 662)
+92: PosParam { name: NodeId(89), ty: Some(NodeId(91)), custom_completion: None, default: None, is_optional: false } (656 to 662)
+93: Name (664 to 665) "b"
+94: Name (667 to 673) "string"
+95: Type { name: NodeId(94), args: None, optional: false } (667 to 673)
+96: PosParam { name: NodeId(93), ty: Some(NodeId(95)), custom_completion: None, default: None, is_optional: false } (664 to 673)
+97: Params(ParamsId(1)) (655 to 674) - sub_nodes: 92,96
+98: TableType { fields: NodeId(97), optional: false } (650 to 675)
+99: String (679 to 680) "a"
+100: String (682 to 683) "b"
+101: List(ListId(11)) (678 to 683) - sub_nodes: 99,100
+102: Int (687 to 688) "1"
+103: String (690 to 695) ""one""
+104: List(ListId(12)) (686 to 695) - sub_nodes: 102,103
+105: Int (699 to 700) "2"
+106: Int (702 to 703) "3"
+107: List(ListId(13)) (698 to 703) - sub_nodes: 105,106
+108: Table(TableId(2)) (677 to 704) - sub_nodes: header: 101, rows: [102,103],[105,106]
+109: PipeElement { expr: NodeId(108), redirection: None } (677 to 705)
+110: Let { variable_name: NodeId(87), ty: Some(NodeId(98)), initializer: NodeId(109), is_mutable: false } (631 to 705)
+111: Variable (756 to 777) "invalid_table_columns"
+112: Name (779 to 784) "table"
+113: Name (785 to 786) "a"
+114: Name (788 to 791) "int"
+115: Type { name: NodeId(114), args: None, optional: false } (788 to 791)
+116: PosParam { name: NodeId(113), ty: Some(NodeId(115)), custom_completion: None, default: None, is_optional: false } (785 to 791)
+117: Name (793 to 794) "b"
+118: Name (796 to 802) "string"
+119: Type { name: NodeId(118), args: None, optional: false } (796 to 802)
+120: PosParam { name: NodeId(117), ty: Some(NodeId(119)), custom_completion: None, default: None, is_optional: false } (793 to 802)
+121: Params(ParamsId(2)) (784 to 803) - sub_nodes: 116,120
+122: TableType { fields: NodeId(121), optional: false } (779 to 804)
+123: String (808 to 809) "a"
+124: String (811 to 812) "c"
+125: List(ListId(14)) (807 to 812) - sub_nodes: 123,124
+126: Int (816 to 817) "1"
+127: String (819 to 824) ""one""
+128: List(ListId(15)) (815 to 824) - sub_nodes: 126,127
+129: Table(TableId(3)) (806 to 825) - sub_nodes: header: 125, rows: [126,127]
+130: PipeElement { expr: NodeId(129), redirection: None } (806 to 826)
+131: Let { variable_name: NodeId(111), ty: Some(NodeId(122)), initializer: NodeId(130), is_mutable: false } (752 to 826)
+132: Block(BlockId(0)) (0 to 827) - sub_nodes: 6,12,...,110,131
 ==== SCOPE ====
-0: Frame Scope, node_id: NodeId(57)
-  variables: [ ints: NodeId(0), mixed: NodeId(25), numbers: NodeId(7), records: NodeId(13), table: NodeId(31), table_mixed_type: NodeId(44) ]
+0: Frame Scope, node_id: NodeId(132)
+  variables: [ ints: NodeId(0), invalid_ints: NodeId(57), invalid_record: NodeId(68), invalid_table: NodeId(87), invalid_table_columns: NodeId(111), mixed: NodeId(25), numbers: NodeId(7), records: NodeId(13), table: NodeId(31), table_mixed_type: NodeId(44) ]
 ==== TYPES ====
 0: list<int>
 1: int
@@ -79,7 +154,7 @@ input_file: tests/typecheck_collections.nu
 10: list<number>
 11: list<number>
 12: ()
-13: record<a: int, b: string>
+13: list<record<a: int>>
 14: unknown
 15: int
 16: record<a: int>
@@ -88,14 +163,14 @@ input_file: tests/typecheck_collections.nu
 19: unknown
 20: string
 21: record<a: int, b: string>
-22: record<a: int, b: string>
-23: record<a: int, b: string>
+22: list<record<a: int>>
+23: list<record<a: int>>
 24: ()
-25: oneof<int, string>
+25: list<oneof<int, string>>
 26: int
 27: string
-28: oneof<int, string>
-29: oneof<int, string>
+28: list<oneof<int, string>>
+29: list<oneof<int, string>>
 30: ()
 31: table<a: int, b: string>
 32: unknown
@@ -123,7 +198,87 @@ input_file: tests/typecheck_collections.nu
 54: table<a: int, b: oneof<int, string>>
 55: table<a: int, b: oneof<int, string>>
 56: ()
-57: ()
+57: list<int>
+58: unknown
+59: unknown
+60: int
+61: forbidden
+62: list<int>
+63: int
+64: string
+65: list<oneof<int, string>>
+66: list<oneof<int, string>>
+67: ()
+68: record<a: int, b: string>
+69: unknown
+70: unknown
+71: unknown
+72: int
+73: unknown
+74: unknown
+75: unknown
+76: string
+77: unknown
+78: unknown
+79: record<a: int, b: string>
+80: unknown
+81: int
+82: unknown
+83: int
+84: record<a: int, b: int>
+85: record<a: int, b: int>
+86: ()
+87: table<a: int, b: string>
+88: unknown
+89: unknown
+90: unknown
+91: int
+92: unknown
+93: unknown
+94: unknown
+95: string
+96: unknown
+97: unknown
+98: table<a: int, b: string>
+99: unknown
+100: unknown
+101: unknown
+102: int
+103: string
+104: unknown
+105: int
+106: int
+107: unknown
+108: table<a: int, b: oneof<int, string>>
+109: table<a: int, b: oneof<int, string>>
+110: ()
+111: table<a: int, b: string>
+112: unknown
+113: unknown
+114: unknown
+115: int
+116: unknown
+117: unknown
+118: unknown
+119: string
+120: unknown
+121: unknown
+122: table<a: int, b: string>
+123: unknown
+124: unknown
+125: unknown
+126: int
+127: string
+128: unknown
+129: table<a: int, c: string>
+130: table<a: int, c: string>
+131: ()
+132: ()
+==== TYPE ERRORS ====
+Error (NodeId 64): Expected int, got string
+Error (NodeId 84): Expected record<a: int, b: string>, got record<a: int, b: int>
+Error (NodeId 106): Expected string, got int
+Error (NodeId 129): Expected table<a: int, b: string>, got table<a: int, c: string>
 ==== IR ====
 register_count: 0
 file_count: 0
