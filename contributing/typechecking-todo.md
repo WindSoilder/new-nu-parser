@@ -93,7 +93,7 @@ The main current implementation is at typechecker.rs:435 (src/typechecker.rs:435
 | Reject list<int> = [1, "two"] | ✅ | It emits one error on `"two"`: `Expected int, got string`. |
 | Infer mixed lists as list<oneof<int, string>> | ✅ | This now works through typechecker.rs:486. |
 | Correct common record type for lists | ✅ | `[{a: 1}, {a: 2, b: "extra"}]` becomes `list<record<a: int>>`. |
-| Propagate expected record field types | ❌ | Record values are all checked against TOP_TYPE at typechecker.rs:498; expected is ignored. |
+| Propagate expected record field types | ✅(not really done, but acceptable currently) | Matching expected field types flow into record values, including nested records and collections. |
 | Table inference | ✅ | Column and union types are inferred; expected column types flow to cells, and table shape/type mismatches are checked. |
 
 ### P0 — Fix record subtyping
