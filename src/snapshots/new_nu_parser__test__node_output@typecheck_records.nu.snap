@@ -1,0 +1,252 @@
+---
+source: src/test.rs
+expression: evaluate_example(path)
+input_file: tests/typecheck_records.nu
+---
+==== COMPILER ====
+0: Name (4 to 17) "accept-person"
+1: Name (19 to 25) "person"
+2: Name (27 to 33) "record"
+3: Name (34 to 38) "name"
+4: Name (40 to 46) "string"
+5: Type { name: NodeId(4), args: None, optional: false } (40 to 46)
+6: PosParam { name: NodeId(3), ty: Some(NodeId(5)), custom_completion: None, default: None, is_optional: false } (34 to 46)
+7: Name (48 to 51) "age"
+8: Name (53 to 56) "int"
+9: Type { name: NodeId(8), args: None, optional: false } (53 to 56)
+10: PosParam { name: NodeId(7), ty: Some(NodeId(9)), custom_completion: None, default: None, is_optional: false } (48 to 56)
+11: Params(ParamsId(0)) (33 to 57) - sub_nodes: 6,10
+12: RecordType { fields: NodeId(11), optional: false } (27 to 57)
+13: PosParam { name: NodeId(1), ty: Some(NodeId(12)), custom_completion: None, default: None, is_optional: false } (19 to 57)
+14: Params(ParamsId(1)) (18 to 58) - sub_nodes: 13
+15: Variable (63 to 70) "$person"
+16: Block(BlockId(0)) (59 to 72) - sub_nodes: 15
+17: Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(14), in_out_types: None, block: NodeId(16), env: false, wrapped: false } (0 to 72)
+18: Name (78 to 92) "accept-contact"
+19: Name (94 to 101) "contact"
+20: Name (103 to 109) "record"
+21: Name (110 to 114) "name"
+22: Name (116 to 122) "string"
+23: Type { name: NodeId(22), args: None, optional: false } (116 to 122)
+24: PosParam { name: NodeId(21), ty: Some(NodeId(23)), custom_completion: None, default: None, is_optional: false } (110 to 122)
+25: Name (124 to 129) "email"
+26: Name (132 to 138) "string"
+27: Type { name: NodeId(26), args: None, optional: false } (132 to 138)
+28: PosParam { name: NodeId(25), ty: Some(NodeId(27)), custom_completion: None, default: None, is_optional: true } (124 to 138)
+29: Params(ParamsId(2)) (109 to 139) - sub_nodes: 24,28
+30: RecordType { fields: NodeId(29), optional: false } (103 to 139)
+31: PosParam { name: NodeId(19), ty: Some(NodeId(30)), custom_completion: None, default: None, is_optional: false } (94 to 139)
+32: Params(ParamsId(3)) (93 to 140) - sub_nodes: 31
+33: Variable (145 to 153) "$contact"
+34: Block(BlockId(1)) (141 to 155) - sub_nodes: 33
+35: Def { attributes: None, name: NodeId(18), type_params: None, params: NodeId(32), in_out_types: None, block: NodeId(34), env: false, wrapped: false } (74 to 155)
+36: Variable (182 to 187) "exact"
+37: Name (190 to 203) "accept-person"
+38: String (205 to 209) "name"
+39: String (211 to 215) ""Nu""
+40: String (217 to 220) "age"
+41: Int (222 to 223) "4"
+42: Record(RecordId(0)) (204 to 224) - sub_nodes: pairs: 38: 39,40: 41
+43: Call(CallId(0)) (190 to 224) - sub_nodes: 37,42
+44: PipeElement { expr: NodeId(43), redirection: None } (190 to 224)
+45: Let { variable_name: NodeId(36), ty: None, initializer: NodeId(44), is_mutable: false } (178 to 224)
+46: Variable (275 to 285) "with_extra"
+47: Name (288 to 301) "accept-person"
+48: String (303 to 307) "name"
+49: String (309 to 313) ""Nu""
+50: String (315 to 318) "age"
+51: Int (320 to 321) "4"
+52: String (323 to 329) "height"
+53: String (331 to 336) ""5-9""
+54: Record(RecordId(1)) (302 to 337) - sub_nodes: pairs: 48: 49,50: 51,52: 53
+55: Call(CallId(1)) (288 to 337) - sub_nodes: 47,54
+56: PipeElement { expr: NodeId(55), redirection: None } (288 to 337)
+57: Let { variable_name: NodeId(46), ty: None, initializer: NodeId(56), is_mutable: false } (271 to 337)
+58: Variable (412 to 425) "without_email"
+59: Name (428 to 442) "accept-contact"
+60: String (444 to 448) "name"
+61: String (450 to 454) ""Nu""
+62: Record(RecordId(2)) (443 to 455) - sub_nodes: pairs: 60: 61
+63: Call(CallId(2)) (428 to 455) - sub_nodes: 59,62
+64: PipeElement { expr: NodeId(63), redirection: None } (428 to 455)
+65: Let { variable_name: NodeId(58), ty: None, initializer: NodeId(64), is_mutable: false } (408 to 455)
+66: Variable (460 to 470) "with_email"
+67: Name (473 to 487) "accept-contact"
+68: String (489 to 493) "name"
+69: String (495 to 499) ""Nu""
+70: String (501 to 506) "email"
+71: String (508 to 524) ""nu@example.com""
+72: Record(RecordId(3)) (488 to 525) - sub_nodes: pairs: 68: 69,70: 71
+73: Call(CallId(3)) (473 to 525) - sub_nodes: 67,72
+74: PipeElement { expr: NodeId(73), redirection: None } (473 to 525)
+75: Let { variable_name: NodeId(66), ty: None, initializer: NodeId(74), is_mutable: false } (456 to 525)
+76: Variable (582 to 593) "missing_age"
+77: Name (596 to 609) "accept-person"
+78: String (611 to 615) "name"
+79: String (617 to 621) ""Nu""
+80: Record(RecordId(4)) (610 to 622) - sub_nodes: pairs: 78: 79
+81: Call(CallId(4)) (596 to 622) - sub_nodes: 77,80
+82: PipeElement { expr: NodeId(81), redirection: None } (596 to 622)
+83: Let { variable_name: NodeId(76), ty: None, initializer: NodeId(82), is_mutable: false } (578 to 622)
+84: Variable (723 to 735) "missing_name"
+85: Name (738 to 751) "accept-person"
+86: String (753 to 756) "age"
+87: Int (758 to 759) "4"
+88: Record(RecordId(5)) (752 to 760) - sub_nodes: pairs: 86: 87
+89: Call(CallId(5)) (738 to 760) - sub_nodes: 85,88
+90: PipeElement { expr: NodeId(89), redirection: None } (738 to 760)
+91: Let { variable_name: NodeId(84), ty: None, initializer: NodeId(90), is_mutable: false } (719 to 760)
+92: Variable (806 to 815) "wrong_age"
+93: Name (818 to 831) "accept-person"
+94: String (833 to 837) "name"
+95: String (839 to 843) ""Nu""
+96: String (845 to 848) "age"
+97: String (850 to 856) ""four""
+98: Record(RecordId(6)) (832 to 857) - sub_nodes: pairs: 94: 95,96: 97
+99: Call(CallId(6)) (818 to 857) - sub_nodes: 93,98
+100: PipeElement { expr: NodeId(99), redirection: None } (818 to 857)
+101: Let { variable_name: NodeId(92), ty: None, initializer: NodeId(100), is_mutable: false } (802 to 857)
+102: Variable (936 to 947) "wrong_email"
+103: Name (950 to 964) "accept-contact"
+104: String (966 to 970) "name"
+105: String (972 to 976) ""Nu""
+106: String (978 to 983) "email"
+107: Int (985 to 986) "4"
+108: Record(RecordId(7)) (965 to 987) - sub_nodes: pairs: 104: 105,106: 107
+109: Call(CallId(7)) (950 to 987) - sub_nodes: 103,108
+110: PipeElement { expr: NodeId(109), redirection: None } (950 to 987)
+111: Let { variable_name: NodeId(102), ty: None, initializer: NodeId(110), is_mutable: false } (932 to 987)
+112: Block(BlockId(2)) (0 to 988) - sub_nodes: 17,35,...,101,111
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(112)
+  variables: [ exact: NodeId(36), missing_age: NodeId(76), missing_name: NodeId(84), with_email: NodeId(66), with_extra: NodeId(46), without_email: NodeId(58), wrong_age: NodeId(92), wrong_email: NodeId(102) ]
+      decls: [ accept-contact: NodeId(18), accept-person: NodeId(0) ]
+1: Frame Scope, node_id: NodeId(16)
+  variables: [ person: NodeId(1) ]
+2: Frame Scope, node_id: NodeId(34)
+  variables: [ contact: NodeId(19) ]
+==== TYPES ====
+0: unknown
+1: unknown
+2: unknown
+3: unknown
+4: unknown
+5: string
+6: unknown
+7: unknown
+8: unknown
+9: int
+10: unknown
+11: unknown
+12: record<age: int, name: string>
+13: record<age: int, name: string>
+14: forbidden
+15: record<age: int, name: string>
+16: record<age: int, name: string>
+17: ()
+18: unknown
+19: unknown
+20: unknown
+21: unknown
+22: unknown
+23: string
+24: unknown
+25: unknown
+26: unknown
+27: string
+28: unknown
+29: unknown
+30: record<email: string, name: string>
+31: record<email: string, name: string>
+32: forbidden
+33: record<email: string, name: string>
+34: record<email: string, name: string>
+35: ()
+36: record<age: int, name: string>
+37: unknown
+38: unknown
+39: string
+40: unknown
+41: int
+42: record<age: int, name: string>
+43: record<age: int, name: string>
+44: record<age: int, name: string>
+45: ()
+46: record<age: int, name: string>
+47: unknown
+48: unknown
+49: string
+50: unknown
+51: int
+52: unknown
+53: string
+54: record<age: int, height: string, name: string>
+55: record<age: int, name: string>
+56: record<age: int, name: string>
+57: ()
+58: record<email: string, name: string>
+59: unknown
+60: unknown
+61: string
+62: record<name: string>
+63: record<email: string, name: string>
+64: record<email: string, name: string>
+65: ()
+66: record<email: string, name: string>
+67: unknown
+68: unknown
+69: string
+70: unknown
+71: string
+72: record<email: string, name: string>
+73: record<email: string, name: string>
+74: record<email: string, name: string>
+75: ()
+76: record<age: int, name: string>
+77: unknown
+78: unknown
+79: string
+80: record<name: string>
+81: record<age: int, name: string>
+82: record<age: int, name: string>
+83: ()
+84: record<age: int, name: string>
+85: unknown
+86: unknown
+87: int
+88: record<age: int>
+89: record<age: int, name: string>
+90: record<age: int, name: string>
+91: ()
+92: record<age: int, name: string>
+93: unknown
+94: unknown
+95: string
+96: unknown
+97: string
+98: record<age: string, name: string>
+99: record<age: int, name: string>
+100: record<age: int, name: string>
+101: ()
+102: record<email: string, name: string>
+103: unknown
+104: unknown
+105: string
+106: unknown
+107: int
+108: record<email: int, name: string>
+109: record<email: string, name: string>
+110: record<email: string, name: string>
+111: ()
+112: ()
+==== TYPE ERRORS ====
+Error (NodeId 62): Expected record<email: string, name: string>, got record<name: string>
+Error (NodeId 80): Expected record<age: int, name: string>, got record<name: string>
+Error (NodeId 88): Expected record<age: int, name: string>, got record<age: int>
+Error (NodeId 98): Expected record<age: int, name: string>, got record<age: string, name: string>
+Error (NodeId 108): Expected record<email: string, name: string>, got record<email: int, name: string>
+==== IR ====
+register_count: 0
+file_count: 0
+==== IR ERRORS ====
+Error (NodeId 17): node Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(14), in_out_types: None, block: NodeId(16), env: false, wrapped: false } not suported yet

@@ -60,7 +60,7 @@ Do this before accepting snapshots.
 
 Right now, for example, bad_text produces duplicate errors while bad_items is not rejected. A snapshot can preserve that behavior without indicating that it is wrong.
 
-### P0 — Fix basic bidirectional collection checking
+### P0 — Fix basic bidirectional collection checking(Done)
 
 Relevant tests:
 
@@ -96,7 +96,7 @@ The main current implementation is at typechecker.rs:435 (src/typechecker.rs:435
 | Propagate expected record field types | ✅(not really done, but acceptable currently) | Matching expected field types flow into record values, including nested records and collections. |
 | Table inference | ✅ | Column and union types are inferred; expected column types flow to cells, and table shape/type mismatches are checked. |
 
-### P0 — Fix record subtyping
+### P0 — Fix record subtyping(Done)
 
 Relevant tests:
 

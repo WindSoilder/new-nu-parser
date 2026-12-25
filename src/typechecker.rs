@@ -1506,7 +1506,7 @@ impl<'a> Typechecker<'a> {
                     }
                 }
 
-                true
+                j == supe_fields.len()
             }
             (Type::Var(var_id), _) => {
                 let lb = self.type_vars[var_id.get()].lower_bound;
@@ -1636,7 +1636,7 @@ impl<'a> Typechecker<'a> {
                     }
                 }
 
-                true
+                j == supe_fields.len()
             }
             (Type::Var(var_id), _) => {
                 let var = &self.type_vars[var_id.get()];
