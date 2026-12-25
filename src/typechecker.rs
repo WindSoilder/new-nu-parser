@@ -963,7 +963,28 @@ impl<'a> Typechecker<'a> {
                 out_type: self.type_id_of(block),
             }];
         } else {
-            // TODO check that block output type matches expected type
+            let block_out_type = self.type_id_of(block);
+            let mut in_out_type_matched = false;
+            for io in &in_out_types {
+                if self.constrain_subtype(block_out_type, io.out_type) {
+                    in_out_type_matched = true;
+                    break;
+                }
+            }
+            if !in_out_type_matched {
+                self.error(
+                    format!(
+                        "Block output type `{}` does not match any of the declared output types: `{}`",
+                        self.type_to_string(block_out_type),
+                        in_out_types
+                            .iter()
+                            .map(|io| self.type_to_string(io.out_type))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    block,
+                );
+            }
             self.decl_types[decl_id.get()] = in_out_types;
         }
     }
