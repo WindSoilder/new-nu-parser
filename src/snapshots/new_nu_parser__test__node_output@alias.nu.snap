@@ -1,6 +1,5 @@
 ---
 source: src/test.rs
-assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/alias.nu
 ---
@@ -37,5 +36,5 @@ file_count: 0
 6: RedirectOut { mode: Caller }
 7: RedirectErr { mode: Caller }
 8: LoadLiteral { dst: RegId(0), lit: Empty }
-9: Call { decl_id: DeclId(142), src_dst: RegId(0) }
+9: Call { command: "run-external", src_dst: RegId(0) }
 10: Return { src: RegId(0) }

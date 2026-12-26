@@ -96,6 +96,12 @@ impl IrGenerator<'_> {
         input: Option<RegId>,
         output: RegId,
     ) -> Result<(), SourceError> {
+        if self.compiler.prepared_plugin_imports.contains_key(&node) {
+            return self.load_literal(node, output, Literal::Nothing);
+        }
+        if let Some(help) = self.compiler.plugin_use_help.get(&node) {
+            return self.load_string(node, output, help);
+        }
         let call = self.compiler.get_call(node);
         let resolution = self.compiler.call_resolution.get(&node);
         let external =

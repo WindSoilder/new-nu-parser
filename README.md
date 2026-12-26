@@ -30,7 +30,13 @@ stages by default; `--no-print` hides them. Runtime errors
 and subprocess failures produce a failing exit status. Each CLI file compiles
 and runs independently. The runtime context includes Nushell's language and
 shell commands plus a small `print` implementation; it does not load user
-configuration, plugins, startup hooks, or the interactive shell.
+configuration or startup hooks. Enable `plugin` for plugin support and `repl`
+for the interactive shell. `-c SOURCE` executes a command without a script file.
+
+The REPL displays structured results using Nushell's table renderer, including
+its table themes, colors, and streaming output. Text byte streams retain their
+original bytes and `null` results stay silent. Display hooks, including the
+upstream default's automatic expanded view on wide terminals, are not applied.
 
 The library supports caller-owned engine state, stack, and pipeline input:
 
@@ -66,6 +72,80 @@ For separate registration and execution, call `runtime::compile` with a
 `runtime::evaluate_block`. Compile against the engine imported through
 `Compiler::with_engine`. Local variable, declaration, and block IDs are mapped
 to engine IDs during registration; compiler sources receive engine spans.
+
+## Plugins
+
+The `plugin` feature reuses Nushell's plugin engine and protocol. Plugins from
+the matching sibling checkout's `crates/nu_plugin_*` packages can be registered
+as executables. For example, build the increment and example plugins:
+
+```sh
+cargo build -j 4 --manifest-path ../nushell/Cargo.toml \
+    --package nu_plugin_inc --package nu_plugin_example --target-dir target/plugins
+```
+
+Start the REPL with an explicit registry path, then register and import them:
+
+```sh
+cargo run -j 4 --features plugin,repl -- --plugin-config ./plugins.msgpackz
+```
+
+```nu
+plugin add ./target/plugins/debug/nu_plugin_inc
+plugin use inc
+41 | inc
+plugin add ./target/plugins/debug/nu_plugin_example
+plugin use example
+```
+
+Each line above is a separate submission. `plugin add` writes signatures to the
+registry; `plugin use` imports them during compilation. Consequently an add
+cannot supply a new registry entry to a use in the same already-compiled
+submission. An absent registry is created by the first `plugin add`; startup
+loads cached commands from an existing registry without starting their processes.
+The registry uses Nushell's `plugin.msgpackz` format. No personal registry is
+selected automatically: pass `--plugin-config` at startup, or on the management
+command itself.
+
+To run a plugin directly without persisting registration:
+
+```sh
+cargo run -j 4 --features plugin -- \
+    --plugins ./target/plugins/debug/nu_plugin_inc -c '41 | inc'
+```
+
+Repeat `--plugins PATH` for multiple executables. `plugin list`, `plugin stop`,
+`plugin rm`, and `plugin add --shell` reuse their upstream implementations.
+`plugin use` currently accepts literal names/paths and `--plugin-config` paths;
+runtime expressions cannot determine a parse-time import. Imports obey lexical
+scope and are committed only after successful compilation.
+
+Plugin dynamic completions use the same editor-independent completion API as
+other suggestions. With `nu_plugin_example` loaded, type
+`example arg-completion hello -f ` and press Tab for dynamically generated
+timestamps, or complete the second positional argument for `arg1:` suggestions.
+The callback receives a description built from local editing nodes and literal
+arguments, including source spans; the edited command and argument expressions
+are never executed. Plugin completion errors become nonfatal completion
+diagnostics, and plugin-provided replacement ranges are validated against UTF-8
+boundaries.
+
+Library hosts can use `plugins::PluginOptions::initialize`,
+`plugins::load_executable`, `plugins::load_registry`, or
+`ReplHost::with_plugins`. When compiling source containing `plugin use`, prepare
+the imports with `plugin_imports::prepare_with_stack` after parsing and before resolution;
+retain that same `StateWorkingSet` through `runtime::compile_with_bindings` and
+merge only after all compilation stages succeed. `ReplHost` and the CLI do this
+automatically. Standalone hosts can call `plugins::stop_plugins` on shutdown.
+
+Real-plugin tests are opt-in so ordinary tests require no installed plugins:
+
+```sh
+NU_PLUGIN_INC="$PWD/target/plugins/debug/nu_plugin_inc" \
+NU_PLUGIN_EXAMPLE="$PWD/target/plugins/debug/nu_plugin_example" \
+cargo test -j 4 --features plugin,repl \
+    --test plugins --test plugin_host --test plugin_dynamic_completion -- --include-ignored
+```
 
 ## REPL completion
 

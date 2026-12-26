@@ -1,6 +1,5 @@
 ---
 source: src/test.rs
-assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/try.nu
 ---
@@ -124,7 +123,7 @@ file_count: 0
 24: PushPositional { src: RegId(3) }
 25: RedirectOut { mode: Caller }
 26: RedirectErr { mode: Caller }
-27: Call { decl_id: DeclId(443), src_dst: RegId(0) }
+27: Call { command: "print", src_dst: RegId(0) }
 28: Drain { src: RegId(0) }
 29: FinallyInto { index: 37, dst: RegId(0) }
 30: LoadLiteral { dst: RegId(0), lit: Int(1) }
@@ -141,7 +140,7 @@ file_count: 0
 41: PushPositional { src: RegId(6) }
 42: RedirectOut { mode: Caller }
 43: RedirectErr { mode: Caller }
-44: Call { decl_id: DeclId(443), src_dst: RegId(0) }
+44: Call { command: "print", src_dst: RegId(0) }
 45: Move { dst: RegId(0), src: RegId(5) }
 46: EndFinally
 47: Drain { src: RegId(0) }
@@ -166,7 +165,7 @@ file_count: 0
 66: PushPositional { src: RegId(9) }
 67: RedirectOut { mode: Caller }
 68: RedirectErr { mode: Caller }
-69: Call { decl_id: DeclId(443), src_dst: RegId(0) }
+69: Call { command: "print", src_dst: RegId(0) }
 70: Move { dst: RegId(0), src: RegId(8) }
 71: EndFinally
 72: Return { src: RegId(0) }

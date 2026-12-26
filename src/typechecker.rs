@@ -1409,6 +1409,12 @@ impl<'a> Typechecker<'a> {
     }
 
     fn typecheck_call(&mut self, parts: &[NodeId], node_id: NodeId) -> TypeId {
+        if self.compiler.prepared_plugin_imports.contains_key(&node_id) {
+            return NOTHING_TYPE;
+        }
+        if self.compiler.plugin_use_help.contains_key(&node_id) {
+            return STRING_TYPE;
+        }
         if let Some(call_resolution) = self.compiler.call_resolution.get(&node_id) {
             if call_resolution.external && !matches!(call_resolution.decl_id, Decl::Custom(_)) {
                 for part in call_resolution

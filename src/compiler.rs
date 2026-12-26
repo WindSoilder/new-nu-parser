@@ -110,6 +110,10 @@ pub struct Compiler {
     pub command_redirections:
         HashMap<BuiltinId, (Option<nu_protocol::OutDest>, Option<nu_protocol::OutDest>)>,
     pub builtins_map: HashMap<Vec<u8>, BuiltinId>,
+    /// Parse-time plugin imports, activated by the resolver in lexical order.
+    pub prepared_plugin_imports: HashMap<NodeId, Vec<(Vec<u8>, BuiltinId)>>,
+    /// Rendered help is metadata; asking for help never loads a plugin.
+    pub plugin_use_help: HashMap<NodeId, String>,
 
     // Definitions:
     // indexed by FunId
@@ -168,6 +172,8 @@ impl Compiler {
             builtin_signatures: HashMap::new(),
             command_redirections: HashMap::new(),
             builtins_map: HashMap::new(),
+            prepared_plugin_imports: HashMap::new(),
+            plugin_use_help: HashMap::new(),
 
             // variables: vec![],
             // functions: vec![],
@@ -193,21 +199,32 @@ impl Compiler {
                 continue;
             }
             let command = engine.get_decl(id);
-            let signature = command.signature();
-            let builtin = BuiltinId::new(self.builtins.len());
-            self.builtins
-                .push(Box::new(crate::protocol::command::RuntimeCommand(
-                    signature.clone(),
-                )));
+            let builtin = self.import_runtime_declaration(id, command);
             self.builtins_map.insert(name, builtin);
-            if command.is_keyword() {
-                self.runtime_keywords.insert(builtin);
-            }
-            self.runtime_commands.insert(builtin, id);
-            self.builtin_signatures.insert(builtin, signature);
-            self.command_redirections
-                .insert(builtin, command.pipe_redirection());
         }
+    }
+
+    /// Import executable metadata without making its name globally visible.
+    /// Prepared plugin imports become visible through resolver scope frames.
+    pub(crate) fn import_runtime_declaration(
+        &mut self,
+        id: nu_protocol::DeclId,
+        command: &dyn nu_protocol::engine::Command,
+    ) -> BuiltinId {
+        let signature = command.signature();
+        let builtin = BuiltinId::new(self.builtins.len());
+        self.builtins
+            .push(Box::new(crate::protocol::command::RuntimeCommand(
+                signature.clone(),
+            )));
+        if command.is_keyword() {
+            self.runtime_keywords.insert(builtin);
+        }
+        self.runtime_commands.insert(builtin, id);
+        self.builtin_signatures.insert(builtin, signature);
+        self.command_redirections
+            .insert(builtin, command.pipe_redirection());
+        builtin
     }
 
     pub fn print(&self) {

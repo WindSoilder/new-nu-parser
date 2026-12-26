@@ -23,6 +23,8 @@ pub struct Frame {
     pub variables: HashMap<Vec<u8>, NodeId>,
     pub type_decls: HashMap<Vec<u8>, NodeId>,
     pub decls: HashMap<Vec<u8>, NodeId>,
+    /// Runtime commands imported inside this lexical scope.
+    pub runtime_commands: HashMap<Vec<u8>, BuiltinId>,
     /// Node that defined the scope frame (e.g., a block or overlay)
     pub node_id: NodeId,
 }
@@ -34,6 +36,7 @@ impl Frame {
             variables: HashMap::new(),
             type_decls: HashMap::new(),
             decls: HashMap::new(),
+            runtime_commands: HashMap::new(),
             node_id,
         }
     }
@@ -366,6 +369,17 @@ impl<'a> Resolver<'a> {
                 }
             }
             AstNode::Call(_) => {
+                if let Some(imports) = self.compiler.prepared_plugin_imports.get(&node_id) {
+                    if let Some(scope) = self.scope_stack.last() {
+                        self.scope[scope.get()]
+                            .runtime_commands
+                            .extend(imports.iter().cloned());
+                    }
+                    return;
+                }
+                if self.compiler.plugin_use_help.contains_key(&node_id) {
+                    return;
+                }
                 let parts = self.compiler.get_call(node_id).parts.clone();
                 self.resolve_call(node_id, &parts)
             }
@@ -396,6 +410,7 @@ impl<'a> Resolver<'a> {
                 if !self.decl_resolution.contains_key(&name) {
                     self.define_custom_decl(name, params, type_params, node_id);
                 }
+                self.activate_local_command(name);
 
                 // making sure the def parameters and body end up in the same scope frame
                 self.enter_scope(block);
@@ -417,6 +432,7 @@ impl<'a> Resolver<'a> {
                 if !self.decl_resolution.contains_key(&new_name) {
                     self.define_decl(new_name, node_id);
                 }
+                self.activate_local_command(new_name);
                 self.validate_alias_cycle(self.decl_resolution[&new_name], node_id);
                 for &part in self.compiler.get_call(old_name).parts.iter().skip(1) {
                     self.resolve_node(part);
@@ -426,6 +442,7 @@ impl<'a> Resolver<'a> {
                 if !self.decl_resolution.contains_key(&name) {
                     self.define_custom_decl(name, params, None, node_id);
                 }
+                self.activate_local_command(name);
                 self.enter_scope(node_id);
                 self.resolve_node(params);
                 self.exit_scope();
@@ -447,7 +464,10 @@ impl<'a> Resolver<'a> {
                     };
                     if let Some(completion) = completion {
                         let name = trim_decl_name(self.compiler.get_span_contents(completion));
-                        if let Some(decl_name) = self.find_decl(name) {
+                        if let Some(id) = self.find_imported_command(name) {
+                            self.call_resolution
+                                .insert(completion, CallResolution::new(Decl::Builtin(id)));
+                        } else if let Some(decl_name) = self.find_decl(name) {
                             self.decl_resolution
                                 .insert(completion, self.decl_resolution[&decl_name]);
                         } else if self.compiler.find_builtin(name).is_none() {
@@ -775,7 +795,9 @@ impl<'a> Resolver<'a> {
         if !caret {
             for (length, name) in command_head_candidates(self.compiler, parts) {
                 let n = length - 1;
-                let resolution = if let Some(decl_name) = self.find_decl(name.as_bytes()) {
+                let resolution = if let Some(id) = self.find_imported_command(name.as_bytes()) {
+                    Some(self.resolve_builtin_call(id, node, &parts[n + 1..]))
+                } else if let Some(decl_name) = self.find_decl(name.as_bytes()) {
                     let id = self.decl_resolution[&decl_name];
                     let declaration = self.decl_nodes[id.get()];
                     if let AstNode::Alias { old_name, .. } = self.compiler.get_node(declaration) {
@@ -1640,6 +1662,26 @@ impl<'a> Resolver<'a> {
         }
 
         None
+    }
+
+    fn find_imported_command(&self, name: &[u8]) -> Option<BuiltinId> {
+        for scope in self.scope_stack.iter().rev() {
+            let frame = &self.scope[scope.get()];
+            if let Some(id) = frame.runtime_commands.get(name) {
+                return Some(*id);
+            }
+            if frame.decls.contains_key(name) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn activate_local_command(&mut self, name: NodeId) {
+        let name = trim_decl_name(self.compiler.get_span_contents(name));
+        if let Some(scope) = self.scope_stack.last() {
+            self.scope[scope.get()].runtime_commands.remove(name);
+        }
     }
 }
 

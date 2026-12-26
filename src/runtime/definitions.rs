@@ -169,6 +169,21 @@ pub(super) fn register(
         generator.generate_root(body);
         working_set.get_block_mut(id).ir_block = Some(generator.finish()?);
     }
+    // Local declarations are allocated after plugin preparation. Restore the
+    // resolver's final root imports so registration order does not change what
+    // the next REPL submission sees when an import shadows a local definition.
+    if let Some(root) = compiler.root {
+        let imports = compiler
+            .scope
+            .iter()
+            .filter(|frame| frame.node_id == root)
+            .flat_map(|frame| &frame.runtime_commands)
+            .filter_map(|(name, builtin)| {
+                bindings.builtins.get(builtin).map(|id| (name.clone(), *id))
+            })
+            .collect();
+        working_set.use_decls(imports);
+    }
     Ok(())
 }
 
@@ -201,7 +216,15 @@ pub(super) fn scope_bindings(
         ..Default::default()
     };
     for frame in compiler.scope.iter().filter(|frame| frame.node_id == body) {
+        for (name, builtin) in &frame.runtime_commands {
+            if let Some(id) = bindings.builtins.get(builtin) {
+                result.decls.insert(name.clone(), *id);
+            }
+        }
         for (name, node) in &frame.decls {
+            if frame.runtime_commands.contains_key(name) {
+                continue;
+            }
             if let Some(id) = compiler
                 .decl_resolution
                 .get(node)
@@ -324,9 +347,18 @@ fn complete_signature(
             _ => continue,
         };
         let id = compiler
-            .decl_resolution
+            .call_resolution
             .get(&completion)
-            .and_then(|id| bindings.declarations.get(id))
+            .and_then(|resolution| match resolution.decl_id {
+                Decl::Builtin(id) => bindings.builtins.get(&id),
+                Decl::Custom(id) => bindings.declarations.get(&id),
+            })
+            .or_else(|| {
+                compiler
+                    .decl_resolution
+                    .get(&completion)
+                    .and_then(|id| bindings.declarations.get(id))
+            })
             .copied()
             .or_else(|| {
                 compiler
@@ -380,11 +412,18 @@ pub(super) fn command_named(
         .iter()
         .find_map(|frame| {
             frame
-                .decls
+                .runtime_commands
                 .get(name.as_bytes())
-                .and_then(|node| compiler.decl_resolution.get(node))
-                .and_then(|id| bindings.declarations.get(id))
+                .and_then(|id| bindings.builtins.get(id))
                 .copied()
+                .or_else(|| {
+                    frame
+                        .decls
+                        .get(name.as_bytes())
+                        .and_then(|node| compiler.decl_resolution.get(node))
+                        .and_then(|id| bindings.declarations.get(id))
+                        .copied()
+                })
         })
         .or_else(|| {
             compiler

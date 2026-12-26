@@ -10,6 +10,33 @@ fn empty_submission_is_a_noop() {
 }
 
 #[test]
+fn a_single_directory_path_uses_local_auto_cd() {
+    let mut host = ReplHost::new().expect("runtime context");
+    let target = std::env::temp_dir().join(format!("new-nu-repl-{}", std::process::id()));
+    std::fs::create_dir_all(&target).expect("fixture directory");
+    let before = host.engine().cwd(Some(host.stack())).expect("cwd");
+    let before_text = before.to_string_lossy().into_owned();
+    assert_eq!(
+        host.submit(&target.to_string_lossy()).expect("auto cd"),
+        SubmissionOutcome::Executed
+    );
+    assert_eq!(
+        host.engine()
+            .cwd(Some(host.stack()))
+            .expect("cwd")
+            .to_string_lossy(),
+        target.to_string_lossy()
+    );
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "OLDPWD")
+            .and_then(|v| v.as_str().ok()),
+        Some(before_text.as_str())
+    );
+    let _ = std::fs::remove_dir(&target);
+}
+
+#[test]
 fn strict_submission_executes_through_the_local_frontend() {
     let mut host = ReplHost::new().expect("runtime context");
     assert_eq!(
@@ -17,6 +44,17 @@ fn strict_submission_executes_through_the_local_frontend() {
         SubmissionOutcome::Executed
     );
     assert!(host.completion_session().variables().contains_key("answer"));
+    assert!(
+        host.stack()
+            .get_env_var(host.engine(), "CMD_DURATION_MS")
+            .is_some()
+    );
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "LAST_EXIT_CODE")
+            .and_then(|v| v.as_int().ok()),
+        Some(0)
+    );
 }
 
 #[test]

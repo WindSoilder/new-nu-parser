@@ -10,9 +10,8 @@ use crate::{
     typechecker::Typechecker,
 };
 use nu_protocol::{
-    PipelineData, Value, VarId,
+    PipelineData, Span, Value, VarId,
     engine::{EngineState, Stack, StateWorkingSet},
-    Span,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -55,6 +54,25 @@ impl ReplHost {
     pub fn new() -> Result<Self, ReplError> {
         let engine = runtime::default_context();
         let stack = Stack::new();
+        Self::with_context(engine, stack)
+    }
+
+    /// Initialize plugins before capturing command and completion metadata.
+    #[cfg(feature = "plugin")]
+    pub fn with_plugins(options: &crate::plugins::PluginOptions) -> Result<Self, ReplError> {
+        let mut engine = runtime::default_context();
+        let mut stack = Stack::new();
+        options
+            .initialize(&mut engine, &mut stack)
+            .map_err(|error| ReplError {
+                stage: "plugin",
+                message: error.to_string(),
+            })?;
+        Self::with_context(engine, stack)
+    }
+
+    /// Adopt an already configured runtime, including host-registered plugins.
+    pub fn with_context(engine: EngineState, stack: Stack) -> Result<Self, ReplError> {
         let completion =
             CompletionSession::from_engine(&engine, &stack).map_err(|error| ReplError {
                 stage: "session",
@@ -81,6 +99,7 @@ impl ReplHost {
 
     /// Strictly compile, register, and execute one accepted editor buffer.
     pub fn submit(&mut self, source: &str) -> Result<SubmissionOutcome, ReplError> {
+        self.engine.reset_signals();
         if source.trim().is_empty() {
             return Ok(SubmissionOutcome::Empty);
         }
@@ -111,6 +130,13 @@ impl ReplHost {
                 message: format!("{:?}", compiler.errors),
             });
         }
+        let mut working_set = StateWorkingSet::new(&self.engine);
+        #[cfg(feature = "plugin")]
+        crate::plugin_imports::prepare_with_stack(&mut compiler, &mut working_set, &self.stack)
+            .map_err(|errors| ReplError {
+                stage: "plugin",
+                message: format!("{errors:?}"),
+            })?;
         let mut resolver = Resolver::with_seeded_bindings(&compiler);
         resolver.resolve();
         compiler.replace_name_bindings(resolver.to_name_bindings());
@@ -133,7 +159,6 @@ impl ReplHost {
             stage: "parse",
             message: "submission has no root".into(),
         })?;
-        let mut working_set = StateWorkingSet::new(&self.engine);
         let (block, bindings) = runtime::compile_with_bindings(&compiler, root, &mut working_set)
             .map_err(|errors| ReplError {
             stage: "codegen",
@@ -178,19 +203,31 @@ impl ReplHost {
                 }
             }
         }
-        let result = execution.map_err(|error| ReplError {
-            stage: "runtime",
-            message: error.to_string(),
-        })?;
+        let result = match execution {
+            Ok(result) => result,
+            Err(error) => {
+                self.set_repl_status(started.elapsed(), 1);
+                return Err(ReplError {
+                    stage: "runtime",
+                    message: error.to_string(),
+                });
+            }
+        };
         session_result?;
         let printed = match result.body {
             PipelineData::Value(Value::Nothing { .. }, _) => Ok(()),
-            body => body.print_raw(&self.engine, false, false),
+            body => {
+                let no_newline = matches!(&body, PipelineData::ByteStream(..));
+                body.print_table(&self.engine, &mut self.stack, no_newline, false)
+            }
         };
-        printed.map_err(|error| ReplError {
-            stage: "output",
-            message: error.to_string(),
-        })?;
+        if let Err(error) = printed {
+            self.set_repl_status(started.elapsed(), 1);
+            return Err(ReplError {
+                stage: "output",
+                message: error.to_string(),
+            });
+        }
         if let Err(error) = nu_protocol::process::check_exit_status_future(result.exit) {
             self.set_repl_status(started.elapsed(), 1);
             return Err(ReplError {
@@ -202,7 +239,7 @@ impl ReplHost {
         Ok(SubmissionOutcome::Executed)
     }
 
-    fn set_repl_status(&mut self, elapsed: std::time::Duration, exit_code: i64) {
+    fn set_repl_status(&mut self, elapsed: std::time::Duration, exit_code: i32) {
         self.stack.add_env_var(
             "CMD_DURATION_MS".into(),
             Value::string(elapsed.as_millis().to_string(), Span::unknown()),
@@ -217,9 +254,15 @@ impl ReplHost {
         let text = source.trim();
         if text.is_empty()
             || text.chars().any(char::is_whitespace)
-            || text.chars().any(|c| matches!(c, ';' | '|' | '$' | '(' | ')' | '[' | ']'))
+            || text
+                .chars()
+                .any(|c| matches!(c, ';' | '|' | '$' | '(' | ')' | '[' | ']'))
             || !(text.contains('/') || text.contains('\\') || text.starts_with('.'))
         {
+            return Ok(None);
+        }
+        let (_, lexical) = lex(text.as_bytes(), 0);
+        if lexical.is_err() {
             return Ok(None);
         }
         let cwd = self
@@ -233,7 +276,7 @@ impl ReplHost {
         let target = if candidate.is_absolute() {
             candidate
         } else {
-            cwd.into_std_path_buf().join(candidate)
+            cwd.clone().into_std_path_buf().join(candidate)
         };
         if !target.is_dir() {
             return Ok(None);
@@ -266,11 +309,21 @@ impl ReplHost {
     }
 }
 
+#[cfg(feature = "plugin")]
+impl Drop for ReplHost {
+    fn drop(&mut self) {
+        let _ = crate::plugins::stop_plugins(&self.engine);
+    }
+}
+
 #[cfg(feature = "reedline")]
 mod terminal {
     use super::*;
     use crate::completions::reedline::AstValidator;
-    use reedline::{Completer, CompletionResult, Reedline, Signal, Suggestion};
+    use reedline::{
+        ColumnarMenu, Completer, CompletionResult, Emacs, KeyCode, KeyModifiers, MenuBuilder,
+        Reedline, ReedlineEvent, ReedlineMenu, Signal, Suggestion, default_emacs_keybindings,
+    };
     use std::sync::{Arc, Mutex};
 
     struct SharedCompleter(Arc<Mutex<CompletionSession>>);
@@ -297,10 +350,42 @@ mod terminal {
 
     /// Run the interactive Reedline loop using the local parser submission path.
     pub fn run() -> Result<(), ReplError> {
-        let mut host = ReplHost::new()?;
+        run_host(ReplHost::new()?)
+    }
+
+    #[cfg(feature = "plugin")]
+    pub fn run_with_plugins(options: &crate::plugins::PluginOptions) -> Result<(), ReplError> {
+        run_host(ReplHost::with_plugins(options)?)
+    }
+
+    fn run_host(mut host: ReplHost) -> Result<(), ReplError> {
+        #[cfg(feature = "plugin")]
+        let _plugin_signals =
+            crate::plugin_signals::install_ctrlc(&mut host.engine).map_err(|error| ReplError {
+                stage: "signal",
+                message: error.to_string(),
+            })?;
         let shared = Arc::new(Mutex::new(host.completion_session().clone()));
+        let mut keys = default_emacs_keybindings();
+        keys.add_binding(
+            KeyModifiers::NONE,
+            KeyCode::Tab,
+            ReedlineEvent::UntilFound(vec![
+                ReedlineEvent::Menu("completion_menu".into()),
+                ReedlineEvent::MenuNext,
+            ]),
+        );
+        keys.add_binding(
+            KeyModifiers::SHIFT,
+            KeyCode::BackTab,
+            ReedlineEvent::MenuPrevious,
+        );
         let mut editor = Reedline::create()
             .with_completer(Box::new(SharedCompleter(shared.clone())))
+            .with_menu(ReedlineMenu::EngineCompleter(Box::new(
+                ColumnarMenu::default().with_name("completion_menu"),
+            )))
+            .with_edit_mode(Box::new(Emacs::new(keys)))
             .with_validator(Box::new(AstValidator));
         let prompt = reedline::DefaultPrompt::default();
         loop {
@@ -312,7 +397,10 @@ mod terminal {
                     *shared.lock().expect("completion session lock") =
                         host.completion_session().clone();
                 }
-                Ok(Signal::CtrlC(_)) => eprintln!("^C"),
+                Ok(Signal::CtrlC(_)) => {
+                    host.engine.reset_signals();
+                    eprintln!("^C");
+                }
                 Ok(Signal::CtrlD) => break,
                 Ok(_) => {}
                 Err(error) => {
@@ -329,3 +417,6 @@ mod terminal {
 
 #[cfg(feature = "reedline")]
 pub use terminal::run as run_repl;
+
+#[cfg(all(feature = "reedline", feature = "plugin"))]
+pub use terminal::run_with_plugins as run_repl_with_plugins;

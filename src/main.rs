@@ -1,5 +1,6 @@
 use ariadne::{Label, Report, ReportKind, Source};
 use new_nu_parser::errors::SourceError;
+use std::path::PathBuf;
 use std::process::exit;
 
 use new_nu_parser::compiler::{Compiler, Spanned};
@@ -14,12 +15,85 @@ use nu_protocol::{
     report_shell_error,
 };
 
+#[derive(Default)]
+struct Options {
+    run: bool,
+    no_print: bool,
+    help: bool,
+    command: Option<String>,
+    files: Vec<String>,
+    registry: Option<PathBuf>,
+    plugins: Vec<PathBuf>,
+}
+
+impl Options {
+    fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--" => {
+                    options.files.extend(args);
+                    break;
+                }
+                "--run" => options.run = true,
+                "--no-print" => options.no_print = true,
+                "--help" | "-h" => options.help = true,
+                "--commands" | "-c" => {
+                    options.command = Some(args.next().ok_or("-c requires source text")?);
+                    options.run = true;
+                }
+                "--plugin-config" => {
+                    options.registry =
+                        Some(args.next().ok_or("--plugin-config requires a path")?.into());
+                }
+                "--plugins" => {
+                    options.plugins.push(
+                        args.next()
+                            .ok_or("--plugins requires an executable path")?
+                            .into(),
+                    );
+                }
+                _ if arg.starts_with('-') => return Err(format!("unknown option: {arg}")),
+                _ => options.files.push(arg),
+            }
+        }
+        if options.command.is_some() && !options.files.is_empty() {
+            return Err("use either -c or script files".into());
+        }
+        Ok(options)
+    }
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
+    let options = Options::parse(std::env::args().skip(1)).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        exit(2);
+    });
+    if options.help {
+        println!(
+            "Usage: new-nu-parser [--run] [--no-print] [--plugin-config PATH] [--plugins EXECUTABLE] [FILE ...]\n       new-nu-parser [--plugin-config PATH] [--plugins EXECUTABLE] -c SOURCE\n\nNo source starts the interactive REPL (requires --features repl).\nPlugin options require --features plugin. Repeat --plugins to load several executables.\nUse --plugin-config to select a registry; plugin add creates it when absent."
+        );
+        return;
+    }
+    #[cfg(not(feature = "plugin"))]
+    if options.registry.is_some() || !options.plugins.is_empty() {
+        eprintln!("plugin options require `--features plugin`");
+        exit(2);
+    }
+    #[cfg(feature = "plugin")]
+    let plugin_options = new_nu_parser::plugins::PluginOptions {
+        registry: options.registry,
+        executables: options.plugins,
+    };
+    if options.files.is_empty() && options.command.is_none() {
         #[cfg(feature = "repl")]
         {
-            if let Err(error) = new_nu_parser::repl::run_repl() {
+            #[cfg(feature = "plugin")]
+            let result = new_nu_parser::repl::run_repl_with_plugins(&plugin_options);
+            #[cfg(not(feature = "plugin"))]
+            let result = new_nu_parser::repl::run_repl();
+            if let Err(error) = result {
                 eprintln!("{error}");
                 exit(1);
             }
@@ -31,28 +105,34 @@ fn main() {
             return;
         }
     }
-    let mut do_print = true;
-    let mut do_run = false;
+    let do_run = options.run;
+    let do_print = !options.no_print && !do_run;
+    let sources: Vec<_> = if let Some(command) = options.command {
+        vec![("<command>".to_owned(), Some(command))]
+    } else {
+        options.files.into_iter().map(|name| (name, None)).collect()
+    };
 
-    for arg in &args {
-        if arg == "--no-print" {
-            do_print = false;
-        } else if arg == "--run" {
-            do_run = true;
-        }
-    }
-    do_print &= !do_run;
-
-    for fname in &args {
-        if fname == "--no-print" || fname == "--run" {
-            continue;
-        }
+    for (fname, command) in sources {
         // Files are independent compilations; local arenas and name resolutions
         // must not be appended to the previous file's already-resolved IDs.
         let mut engine = runtime::default_context();
+        #[cfg(feature = "plugin")]
+        let _plugin_signals = new_nu_parser::plugin_signals::install_ctrlc(&mut engine)
+            .unwrap_or_else(|error| {
+                report_shell_error(None, &engine, &error);
+                exit(1);
+            });
+        let mut stack = Stack::new();
+        #[cfg(feature = "plugin")]
+        if let Err(error) = plugin_options.initialize(&mut engine, &mut stack) {
+            report_shell_error(Some(&stack), &engine, &error);
+            exit(1);
+        }
         let mut compiler = Compiler::with_engine(&engine);
 
-        let contents = std::fs::read(&fname);
+        let contents =
+            command.map_or_else(|| std::fs::read(&fname), |source| Ok(source.into_bytes()));
 
         let Ok(contents) = contents else {
             eprintln!("can't find {}", fname);
@@ -84,6 +164,18 @@ fn main() {
         if !compiler.errors.is_empty() {
             let contents_str = String::from_utf8_lossy(&contents);
             report_compile_errors(&fname, "parse", &contents_str, &compiler.errors, &compiler);
+            exit(1);
+        }
+
+        let mut working_set = StateWorkingSet::new(&engine);
+        #[cfg(feature = "plugin")]
+        if let Err(errors) = new_nu_parser::plugin_imports::prepare_with_stack(
+            &mut compiler,
+            &mut working_set,
+            &stack,
+        ) {
+            let contents_str = String::from_utf8_lossy(&contents);
+            report_compile_errors(&fname, "plugin", &contents_str, &errors, &compiler);
             exit(1);
         }
 
@@ -129,7 +221,6 @@ fn main() {
         compiler.merge_types(typechecker.to_types());
 
         if !do_run && let Some(root) = compiler.root {
-            let mut working_set = StateWorkingSet::new(&engine);
             match runtime::compile(&compiler, root, &mut working_set) {
                 Ok(block_id) if do_print => {
                     println!("{:#?}", working_set.get_block(block_id).ir_block)
@@ -146,8 +237,6 @@ fn main() {
             let Some(root) = compiler.root else {
                 continue;
             };
-            let mut stack = Stack::new();
-            let mut working_set = StateWorkingSet::new(&engine);
             let block_id = match runtime::compile(&compiler, root, &mut working_set) {
                 Ok(id) => id,
                 Err(errors) => {
@@ -184,6 +273,11 @@ fn main() {
                     exit(1);
                 }
             }
+        }
+        #[cfg(feature = "plugin")]
+        if let Err(error) = new_nu_parser::plugins::stop_plugins(&engine) {
+            report_shell_error(Some(&stack), &engine, &error);
+            exit(1);
         }
     }
 }

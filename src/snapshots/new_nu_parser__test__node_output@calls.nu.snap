@@ -1,6 +1,5 @@
 ---
 source: src/test.rs
-assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/calls.nu
 ---
@@ -109,7 +108,7 @@ file_count: 0
 18: PushPositional { src: RegId(4) }
 19: RedirectOut { mode: Caller }
 20: RedirectErr { mode: Caller }
-21: Call { decl_id: DeclId(142), src_dst: RegId(0) }
+21: Call { command: "run-external", src_dst: RegId(0) }
 22: Drain { src: RegId(0) }
 23: LoadLiteral { dst: RegId(0), lit: Empty }
 24: Drain { src: RegId(0) }
@@ -129,5 +128,5 @@ file_count: 0
 38: RedirectOut { mode: Caller }
 39: RedirectErr { mode: Caller }
 40: LoadLiteral { dst: RegId(0), lit: Empty }
-41: Call { decl_id: DeclId(444), src_dst: RegId(0) }
+41: Call { command: "existing", src_dst: RegId(0) }
 42: Return { src: RegId(0) }

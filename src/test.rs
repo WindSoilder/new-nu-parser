@@ -71,7 +71,17 @@ fn evaluate_example(fname: &Path) -> String {
                 ir.register_count, ir.file_count
             ));
             for (index, instruction) in ir.instructions.iter().enumerate() {
-                result.push_str(&format!("{index}: {instruction:?}\n"));
+                // Optional command contexts change runtime declaration IDs.
+                // Snapshot the selected command, which is the stable semantic
+                // part of a call, while execution tests verify its ID mapping.
+                if let nu_protocol::ir::Instruction::Call { decl_id, src_dst } = instruction {
+                    result.push_str(&format!(
+                        "{index}: Call {{ command: {:?}, src_dst: {src_dst:?} }}\n",
+                        working_set.get_decl(*decl_id).name()
+                    ));
+                } else {
+                    result.push_str(&format!("{index}: {instruction:?}\n"));
+                }
             }
         }
         Err(errors) => {

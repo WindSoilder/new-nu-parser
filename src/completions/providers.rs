@@ -117,8 +117,21 @@ fn complete_response(
                         }
                         metadata
                     });
+                let mut dynamic_answer = false;
                 let outcome =
                     metadata.map_or(ProviderOutcome::Decline, |metadata| {
+                        if let Some(command) = resolved.as_ref() {
+                            match super::dynamic::fetch(
+                                analysis, line, session, &visible, command, &metadata,
+                            ) {
+                                Ok(ProviderOutcome::Decline) => {}
+                                Ok(outcome) => {
+                                    dynamic_answer = true;
+                                    return outcome;
+                                }
+                                Err(error) => diagnostics.push(error),
+                            }
+                        }
                         if metadata.reference.is_some() {
                             match super::custom::fetch(analysis, line, session, &visible, &metadata)
                             {
@@ -136,6 +149,7 @@ fn complete_response(
                         }
                     });
                 match outcome {
+                    ProviderOutcome::Answer(values) if dynamic_answer => result = values,
                     ProviderOutcome::Answer(values) => result.extend(values),
                     ProviderOutcome::Contribute(values) => {
                         result.extend(values);

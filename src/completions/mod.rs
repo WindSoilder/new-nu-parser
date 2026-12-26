@@ -4,6 +4,7 @@
 //! execute the editing buffer and does not publish definitions to an engine.
 
 mod custom;
+mod dynamic;
 mod members;
 mod metadata;
 mod paths;

@@ -316,6 +316,10 @@ pub fn evaluate_block(
 /// A standard shell context using the exact upstream runtime command implementations.
 pub fn default_context() -> EngineState {
     let mut engine = nu_command::add_shell_command_context(nu_cmd_lang::create_default_context());
+    #[cfg(feature = "plugin")]
+    {
+        engine = nu_cmd_plugin::add_plugin_command_context(engine);
+    }
     let delta = {
         let mut working_set = StateWorkingSet::new(&engine);
         working_set.add_decl(Box::new(Print));
