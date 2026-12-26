@@ -1,0 +1,237 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_generics.nu
+---
+==== COMPILER ====
+0: Name (4 to 12) "identity"
+1: Name (13 to 14) "T"
+2: Params(ParamsId(0)) (12 to 15) - sub_nodes: 1
+3: Name (17 to 22) "value"
+4: Name (24 to 25) "T"
+5: Type { name: NodeId(4), args: None, optional: false } (24 to 25)
+6: PosParam { name: NodeId(3), ty: Some(NodeId(5)), custom_completion: None, default: None, is_optional: false } (17 to 25)
+7: Params(ParamsId(1)) (16 to 26) - sub_nodes: 6
+8: Name (29 to 36) "nothing"
+9: Type { name: NodeId(8), args: None, optional: false } (29 to 36)
+10: Name (40 to 41) "T"
+11: Type { name: NodeId(10), args: None, optional: false } (40 to 41)
+12: InOutType(NodeId(9), NodeId(11)) (29 to 42)
+13: InOutTypes(InOutTypesId(0)) (29 to 42) - sub_nodes: 12
+14: Variable (46 to 52) "$value"
+15: Block(BlockId(0)) (42 to 54) - sub_nodes: 14
+16: Def { attributes: None, name: NodeId(0), type_params: Some(NodeId(2)), params: NodeId(7), in_out_types: Some(NodeId(13)), block: NodeId(15), env: false, wrapped: false } (0 to 54)
+17: Name (60 to 69) "singleton"
+18: Name (70 to 71) "T"
+19: Params(ParamsId(2)) (69 to 72) - sub_nodes: 18
+20: Name (74 to 79) "value"
+21: Name (81 to 82) "T"
+22: Type { name: NodeId(21), args: None, optional: false } (81 to 82)
+23: PosParam { name: NodeId(20), ty: Some(NodeId(22)), custom_completion: None, default: None, is_optional: false } (74 to 82)
+24: Params(ParamsId(3)) (73 to 83) - sub_nodes: 23
+25: Name (86 to 93) "nothing"
+26: Type { name: NodeId(25), args: None, optional: false } (86 to 93)
+27: Name (97 to 101) "list"
+28: Name (102 to 103) "T"
+29: Type { name: NodeId(28), args: None, optional: false } (102 to 103)
+30: TypeArgs(TypeArgsId(0)) (101 to 104) - sub_nodes: 29
+31: Type { name: NodeId(27), args: Some(NodeId(30)), optional: false } (97 to 101)
+32: InOutType(NodeId(26), NodeId(31)) (86 to 105)
+33: InOutTypes(InOutTypesId(1)) (86 to 105) - sub_nodes: 32
+34: Variable (110 to 116) "$value"
+35: List(ListId(0)) (109 to 116) - sub_nodes: 34
+36: Block(BlockId(1)) (105 to 119) - sub_nodes: 35
+37: Def { attributes: None, name: NodeId(17), type_params: Some(NodeId(19)), params: NodeId(24), in_out_types: Some(NodeId(33)), block: NodeId(36), env: false, wrapped: false } (56 to 119)
+38: Name (125 to 134) "same-type"
+39: Name (135 to 136) "T"
+40: Params(ParamsId(4)) (134 to 137) - sub_nodes: 39
+41: Name (139 to 143) "left"
+42: Name (145 to 146) "T"
+43: Type { name: NodeId(42), args: None, optional: false } (145 to 146)
+44: PosParam { name: NodeId(41), ty: Some(NodeId(43)), custom_completion: None, default: None, is_optional: false } (139 to 146)
+45: Name (148 to 153) "right"
+46: Name (155 to 156) "T"
+47: Type { name: NodeId(46), args: None, optional: false } (155 to 156)
+48: PosParam { name: NodeId(45), ty: Some(NodeId(47)), custom_completion: None, default: None, is_optional: false } (148 to 156)
+49: Params(ParamsId(5)) (138 to 157) - sub_nodes: 44,48
+50: Name (160 to 167) "nothing"
+51: Type { name: NodeId(50), args: None, optional: false } (160 to 167)
+52: Name (171 to 172) "T"
+53: Type { name: NodeId(52), args: None, optional: false } (171 to 172)
+54: InOutType(NodeId(51), NodeId(53)) (160 to 173)
+55: InOutTypes(InOutTypesId(2)) (160 to 173) - sub_nodes: 54
+56: Variable (177 to 182) "$left"
+57: Block(BlockId(2)) (173 to 184) - sub_nodes: 56
+58: Def { attributes: None, name: NodeId(38), type_params: Some(NodeId(40)), params: NodeId(49), in_out_types: Some(NodeId(55)), block: NodeId(57), env: false, wrapped: false } (121 to 184)
+59: Variable (234 to 244) "int_result"
+60: Name (247 to 255) "identity"
+61: Int (256 to 258) "42"
+62: Call(CallId(0)) (247 to 258) - sub_nodes: 60,61
+63: PipeElement { expr: NodeId(62), redirection: None } (247 to 258)
+64: Let { variable_name: NodeId(59), ty: None, initializer: NodeId(63), is_mutable: false } (230 to 258)
+65: Variable (263 to 276) "string_result"
+66: Name (279 to 287) "identity"
+67: String (288 to 295) ""hello""
+68: Call(CallId(1)) (279 to 295) - sub_nodes: 66,67
+69: PipeElement { expr: NodeId(68), redirection: None } (279 to 295)
+70: Let { variable_name: NodeId(65), ty: None, initializer: NodeId(69), is_mutable: false } (259 to 295)
+71: Variable (300 to 308) "int_list"
+72: Name (311 to 320) "singleton"
+73: Int (321 to 323) "42"
+74: Call(CallId(2)) (311 to 323) - sub_nodes: 72,73
+75: PipeElement { expr: NodeId(74), redirection: None } (311 to 323)
+76: Let { variable_name: NodeId(71), ty: None, initializer: NodeId(75), is_mutable: false } (296 to 323)
+77: Variable (328 to 339) "string_list"
+78: Name (342 to 351) "singleton"
+79: String (352 to 359) ""hello""
+80: Call(CallId(3)) (342 to 359) - sub_nodes: 78,79
+81: PipeElement { expr: NodeId(80), redirection: None } (342 to 359)
+82: Let { variable_name: NodeId(77), ty: None, initializer: NodeId(81), is_mutable: false } (324 to 359)
+83: Variable (416 to 424) "two_ints"
+84: Name (427 to 436) "same-type"
+85: Int (437 to 438) "1"
+86: Int (439 to 440) "2"
+87: Call(CallId(4)) (427 to 440) - sub_nodes: 84,85,86
+88: PipeElement { expr: NodeId(87), redirection: None } (427 to 440)
+89: Let { variable_name: NodeId(83), ty: None, initializer: NodeId(88), is_mutable: false } (412 to 440)
+90: Variable (505 to 517) "union_result"
+91: Name (520 to 529) "same-type"
+92: Int (530 to 531) "1"
+93: String (532 to 537) ""two""
+94: Call(CallId(5)) (520 to 537) - sub_nodes: 91,92,93
+95: PipeElement { expr: NodeId(94), redirection: None } (520 to 537)
+96: Let { variable_name: NodeId(90), ty: None, initializer: NodeId(95), is_mutable: false } (501 to 537)
+97: Variable (623 to 635) "incompatible"
+98: Name (637 to 640) "int"
+99: Type { name: NodeId(98), args: None, optional: false } (637 to 640)
+100: Name (643 to 652) "same-type"
+101: Int (653 to 654) "1"
+102: String (655 to 660) ""two""
+103: Call(CallId(6)) (643 to 660) - sub_nodes: 100,101,102
+104: PipeElement { expr: NodeId(103), redirection: None } (643 to 660)
+105: Let { variable_name: NodeId(97), ty: Some(NodeId(99)), initializer: NodeId(104), is_mutable: false } (619 to 660)
+106: Block(BlockId(3)) (0 to 661) - sub_nodes: 16,37,...,96,105
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(106)
+  variables: [ incompatible: NodeId(97), int_list: NodeId(71), int_result: NodeId(59), string_list: NodeId(77), string_result: NodeId(65), two_ints: NodeId(83), union_result: NodeId(90) ]
+      decls: [ identity: NodeId(0), same-type: NodeId(38), singleton: NodeId(17) ]
+1: Frame Scope, node_id: NodeId(15)
+  variables: [ value: NodeId(3) ]
+  type decls: [ T: NodeId(1) ]
+2: Frame Scope, node_id: NodeId(36)
+  variables: [ value: NodeId(20) ]
+  type decls: [ T: NodeId(18) ]
+3: Frame Scope, node_id: NodeId(57)
+  variables: [ left: NodeId(41), right: NodeId(45) ]
+  type decls: [ T: NodeId(39) ]
+==== TYPES ====
+0: unknown
+1: unknown
+2: unknown
+3: unknown
+4: unknown
+5: T
+6: T
+7: forbidden
+8: unknown
+9: nothing
+10: unknown
+11: T
+12: unknown
+13: unknown
+14: T
+15: T
+16: ()
+17: unknown
+18: unknown
+19: unknown
+20: unknown
+21: unknown
+22: T
+23: T
+24: forbidden
+25: unknown
+26: nothing
+27: unknown
+28: unknown
+29: T
+30: forbidden
+31: list<T>
+32: unknown
+33: unknown
+34: T
+35: list<T>
+36: list<T>
+37: ()
+38: unknown
+39: unknown
+40: unknown
+41: unknown
+42: unknown
+43: T
+44: T
+45: unknown
+46: unknown
+47: T
+48: T
+49: forbidden
+50: unknown
+51: nothing
+52: unknown
+53: T
+54: unknown
+55: unknown
+56: T
+57: T
+58: ()
+59: int
+60: unknown
+61: int
+62: int
+63: int
+64: ()
+65: string
+66: unknown
+67: string
+68: string
+69: string
+70: ()
+71: list<int>
+72: unknown
+73: int
+74: list<int>
+75: list<int>
+76: ()
+77: list<string>
+78: unknown
+79: string
+80: list<string>
+81: list<string>
+82: ()
+83: int
+84: unknown
+85: int
+86: int
+87: int
+88: int
+89: ()
+90: oneof<int, string>
+91: unknown
+92: int
+93: string
+94: oneof<int, string>
+95: oneof<int, string>
+96: ()
+97: int
+98: unknown
+99: int
+100: unknown
+101: int
+102: string
+103: oneof<int, string>
+104: oneof<int, string>
+105: ()
+106: ()
+==== TYPE ERRORS ====
+Error (NodeId 103): Expected int, got oneof<int, string> <: '6 <: top

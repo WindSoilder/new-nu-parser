@@ -90,10 +90,36 @@ pub enum ResolvedArg {
     },
 }
 
+/// Arguments in source evaluation order, independent of signature grouping.
+#[derive(Debug, Clone)]
+pub enum OrderedArg {
+    Positional {
+        value: NodeId,
+        binding: Option<ResolvedParam>,
+    },
+    Spread {
+        value: NodeId,
+        binding: Option<ResolvedParam>,
+    },
+    Named {
+        source: NodeId,
+        name: String,
+        short: Option<char>,
+        value: Option<NodeId>,
+        attached: bool,
+        binding: Option<ResolvedParam>,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct CallResolution {
     pub decl_id: Decl,
     pub resolved: Vec<ResolvedArg>,
+    pub head_parts: usize,
+    pub ordered: Vec<OrderedArg>,
+    /// Alias expansion uses existing local AST nodes in prefix/argument order.
+    pub expanded_parts: Option<Vec<NodeId>>,
+    pub external: bool,
 }
 
 impl CallResolution {
@@ -101,6 +127,10 @@ impl CallResolution {
         Self {
             decl_id,
             resolved: vec![],
+            head_parts: 1,
+            ordered: vec![],
+            expanded_parts: None,
+            external: false,
         }
     }
 
@@ -181,6 +211,7 @@ pub struct Resolver<'a> {
     pub decl_resolution: HashMap<NodeId, DeclId>,
     /// Mapping of caller node -> Resolved callee node.
     pub call_resolution: HashMap<NodeId, CallResolution>,
+    alias_scopes: HashMap<DeclId, Vec<ScopeId>>,
     /// Errors encountered during name binding
     pub errors: Vec<SourceError>,
 }
@@ -200,6 +231,7 @@ impl<'a> Resolver<'a> {
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
             errors: vec![],
+            alias_scopes: HashMap::new(),
         }
     }
 
@@ -340,7 +372,9 @@ impl<'a> Resolver<'a> {
                 wrapped: _,
             } => {
                 // define the command before the block to enable recursive calls
-                self.define_custom_decl(name, params, type_params, node_id);
+                if !self.decl_resolution.contains_key(&name) {
+                    self.define_custom_decl(name, params, type_params, node_id);
+                }
 
                 // making sure the def parameters and body end up in the same scope frame
                 self.enter_scope(block);
@@ -358,30 +392,85 @@ impl<'a> Resolver<'a> {
 
                 self.resolve_block(block, Some(def_scope));
             }
-            AstNode::Alias {
-                new_name,
-                old_name: _,
-            } => {
-                self.define_decl(new_name, node_id);
+            AstNode::Alias { new_name, old_name } => {
+                if !self.decl_resolution.contains_key(&new_name) {
+                    self.define_decl(new_name, node_id);
+                }
+                self.validate_alias_cycle(self.decl_resolution[&new_name], node_id);
+                for &part in self.compiler.get_call(old_name).parts.iter().skip(1) {
+                    self.resolve_node(part);
+                }
+            }
+            AstNode::Extern { name, params } => {
+                if !self.decl_resolution.contains_key(&name) {
+                    self.define_custom_decl(name, params, None, node_id);
+                }
+                self.enter_scope(node_id);
+                self.resolve_node(params);
+                self.exit_scope();
             }
             AstNode::Params(_) => {
                 let params = self.compiler.get_params(node_id);
                 for param in &params.nodes {
+                    let completion = match self.compiler.get_node(*param) {
+                        AstNode::PosParam {
+                            custom_completion, ..
+                        }
+                        | AstNode::FlagParam {
+                            custom_completion, ..
+                        }
+                        | AstNode::RestParam {
+                            custom_completion, ..
+                        } => *custom_completion,
+                        _ => None,
+                    };
+                    if let Some(completion) = completion {
+                        let name = trim_decl_name(self.compiler.get_span_contents(completion));
+                        if let Some(decl_name) = self.find_decl(name) {
+                            self.decl_resolution
+                                .insert(completion, self.decl_resolution[&decl_name]);
+                        } else if self.compiler.find_builtin(name).is_none() {
+                            self.error("Unknown parameter completion command", completion);
+                        }
+                    }
                     match self.compiler.ast_nodes[param.get()] {
                         AstNode::PosParam {
                             name,
                             ty,
                             custom_completion: _,
-                            default: _,
+                            default,
                             is_optional: _,
-                        }
-                        | AstNode::RestParam { name, ty, .. } => {
+                        } => {
+                            if let Some(default) = default {
+                                self.resolve_node(default);
+                            }
                             self.define_variable(name, false);
                             if let Some(ty) = ty {
                                 self.resolve_node(ty);
                             }
                         }
-                        AstNode::FlagParam { long, .. } | AstNode::SwitchFlagParam { long, .. } => {
+                        AstNode::RestParam { name, ty, .. } => {
+                            self.define_variable(name, false);
+                            if let Some(ty) = ty {
+                                self.resolve_node(ty);
+                            }
+                        }
+                        AstNode::FlagParam {
+                            long, ty, default, ..
+                        } => {
+                            if let Some(ty) = ty {
+                                self.resolve_node(ty);
+                            }
+                            if let Some(default) = default {
+                                self.resolve_node(default);
+                            }
+                            let AstNode::FlagLong(name) = self.compiler.ast_nodes[long.get()]
+                            else {
+                                unreachable!()
+                            };
+                            self.define_variable(name, false);
+                        }
+                        AstNode::SwitchFlagParam { long, .. } => {
                             let AstNode::FlagLong(long) = self.compiler.ast_nodes[long.get()]
                             else {
                                 panic!(
@@ -470,15 +559,32 @@ impl<'a> Resolver<'a> {
                     self.resolve_node(block);
                 }
             }
-            AstNode::Match(_) => {
-                let match_node = self.compiler.get_match(node_id);
-                self.resolve_node(match_node.target);
-                for (arm_lhs, arm_rhs) in &match_node.match_arms {
-                    self.resolve_node(*arm_lhs);
-                    self.resolve_node(*arm_rhs);
+            AstNode::Try {
+                try_block,
+                catch_block,
+                finally_block,
+            } => {
+                self.resolve_node(try_block);
+                if let Some(block) = catch_block {
+                    self.resolve_node(block);
+                }
+                if let Some(block) = finally_block {
+                    self.resolve_node(block);
                 }
             }
-            AstNode::Statement(node) => self.resolve_node(node),
+            AstNode::Match(_) => {
+                let matched = self.compiler.get_match(node_id);
+                self.resolve_node(matched.target);
+                for &(pattern, body) in &matched.match_arms {
+                    self.enter_scope(pattern);
+                    self.resolve_pattern(pattern);
+                    self.resolve_node(body);
+                    self.exit_scope();
+                }
+            }
+            AstNode::Statement(node) | AstNode::Spread(node) | AstNode::Return(Some(node)) => {
+                self.resolve_node(node)
+            }
             AstNode::Type { name, args, .. } => {
                 self.resolve_type(name);
                 if let Some(args) = args {
@@ -508,17 +614,58 @@ impl<'a> Resolver<'a> {
                 self.resolve_node(in_ty);
                 self.resolve_node(out_ty);
             }
-            AstNode::PipeElement {
-                expr,
-                redirection: _,
-            } => {
+            AstNode::PipeElement { expr, redirection } => {
                 self.resolve_node(expr);
+                if let Some(redirection) = redirection {
+                    self.resolve_node(redirection);
+                }
             }
+            AstNode::OutRedirect { target, .. }
+            | AstNode::ErrRedirect { target, .. }
+            | AstNode::OutErrRedirect { target, .. } => self.resolve_node(target),
             AstNode::Pipeline(pipeline_id) => self.resolve_pipeline(pipeline_id),
             AstNode::PosParam { .. } => (/* seems unused for now */),
             AstNode::NamedValue { .. } => (/* seems unused for now */),
             // All remaining matches do not contain NodeId => there is nothing to resolve
             _ => (),
+        }
+    }
+
+    fn resolve_pattern(&mut self, node: NodeId) {
+        match self.compiler.get_node(node) {
+            AstNode::Variable => {
+                let name = trim_var_name(self.compiler.get_span_contents(node));
+                if matches!(name, b"in" | b"env" | b"nu") {
+                    self.error("Reserved variables cannot be bound by match patterns", node);
+                } else if self.scope[self.scope_stack.last().expect("pattern scope").get()]
+                    .variables
+                    .contains_key(name)
+                {
+                    self.error("Duplicate variable binding in match pattern", node);
+                } else {
+                    self.define_variable(node, false);
+                }
+            }
+            AstNode::List(id) => {
+                for &item in &self.compiler.lists[id.get()].items {
+                    self.resolve_pattern(item);
+                }
+            }
+            AstNode::Record(id) => {
+                for &(_, value) in &self.compiler.records[id.get()].pairs {
+                    self.resolve_pattern(value);
+                }
+            }
+            AstNode::Range { .. }
+            | AstNode::Int
+            | AstNode::Float
+            | AstNode::True
+            | AstNode::False
+            | AstNode::Null
+            | AstNode::Name
+            | AstNode::String
+            | AstNode::RawString => (),
+            _ => self.error("Unsupported match pattern", node),
         }
     }
 
@@ -532,8 +679,14 @@ impl<'a> Resolver<'a> {
 
     // Note that the unbound_node_id means `type` unbound.
     pub fn resolve_variable(&mut self, unbound_node_id: NodeId) {
+        if self.var_resolution.contains_key(&unbound_node_id) {
+            return;
+        }
         let var_name = trim_var_name(self.compiler.get_span_contents(unbound_node_id));
 
+        if matches!(var_name, b"in" | b"env" | b"nu") {
+            return;
+        }
         if let Some(node_id) = self.find_variable(var_name) {
             let var_id = self
                 .var_resolution
@@ -562,7 +715,7 @@ impl<'a> Resolver<'a> {
 
         match type_name {
             b"any" | b"list" | b"bool" | b"closure" | b"float" | b"int" | b"nothing"
-            | b"number" | b"string" | b"oneof" => return,
+            | b"number" | b"string" | b"oneof" | b"range" => return,
             _ => {}
         }
 
@@ -581,66 +734,248 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub fn resolve_call(&mut self, unbound_node_id: NodeId, parts: &[NodeId]) {
-        // Find out the potentially longest command name
-        let mut max_name_parts = 0;
-        for p in parts.iter() {
-            if matches!(self.compiler.ast_nodes[p.get()], AstNode::Name) {
-                max_name_parts += 1;
-            } else {
-                break;
-            }
-        }
-        if max_name_parts == 0 {
-            panic!("call does not have any name, node_id: {unbound_node_id:?}");
-        }
+    pub fn resolve_call(&mut self, node: NodeId, parts: &[NodeId]) {
+        self.resolve_call_parts(
+            node,
+            parts,
+            self.compiler.get_call(node).has_caret,
+            &mut vec![],
+        );
+    }
 
-        // let max_name_parts = parts
-        //     .iter()
-        //     .position(|part| matches!(self.compiler.ast_nodes[part.get()], AstNode::Name))
-        //     .expect("call does not have any name")
-        //     + 1;
-
-        // Try to find the longest matching subcommand
-        let first_start = self.compiler.spans[parts[0].get()].start;
-
-        for n in (0..max_name_parts).rev() {
-            let last_end = self.compiler.spans[parts[n].get()].end;
-            let name = self
-                .compiler
-                .get_span_contents_manual(first_start, last_end);
-
-            if let Some(node_id) = self.find_decl(name) {
-                let decl_id = self
-                    .decl_resolution
-                    .get(&node_id)
-                    .expect("internal error: missing resolved decl");
-
-                let decl = &self.decls[decl_id.get()];
-                if decl.is_custom_decl() {
-                    let call_resolution =
-                        self.resolve_custom_call(*decl_id, node_id, &parts[n + 1..]);
-                    self.call_resolution
-                        .insert(unbound_node_id, call_resolution);
+    fn resolve_call_parts(
+        &mut self,
+        node: NodeId,
+        parts: &[NodeId],
+        caret: bool,
+        aliases: &mut Vec<DeclId>,
+    ) {
+        let max_name_parts = parts
+            .iter()
+            .take_while(|p| matches!(self.compiler.get_node(**p), AstNode::Name))
+            .count();
+        let mut head_parts = 1;
+        if !caret {
+            for n in (0..max_name_parts).rev() {
+                let name = parts[..=n]
+                    .iter()
+                    .map(|p| self.compiler.node_as_str(*p))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let resolution = if let Some(decl_name) = self.find_decl(name.as_bytes()) {
+                    let id = self.decl_resolution[&decl_name];
+                    let declaration = self.decl_nodes[id.get()];
+                    if let AstNode::Alias { old_name, .. } = self.compiler.get_node(declaration) {
+                        if aliases.contains(&id) {
+                            self.error("Alias expansion cycle", node);
+                            return;
+                        }
+                        let template = self.compiler.get_call(*old_name);
+                        let mut expanded = template.parts.clone();
+                        expanded.extend_from_slice(&parts[n + 1..]);
+                        for &arg in &parts[n + 1..] {
+                            self.resolve_node(arg);
+                        }
+                        let alias_scope = self
+                            .alias_scopes
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| self.scope_stack.clone());
+                        let caller_scope = std::mem::replace(&mut self.scope_stack, alias_scope);
+                        aliases.push(id);
+                        self.resolve_call_parts(node, &expanded, template.has_caret, aliases);
+                        aliases.pop();
+                        self.scope_stack = caller_scope;
+                        return;
+                    }
+                    let mut resolution = self.resolve_custom_call(id, declaration, &parts[n + 1..]);
+                    resolution.external =
+                        matches!(self.compiler.get_node(declaration), AstNode::Extern { .. });
+                    Some(resolution)
+                } else {
+                    self.compiler
+                        .find_builtin(name.as_bytes())
+                        .map(|id| self.resolve_builtin_call(id, node, &parts[n + 1..]))
+                };
+                if let Some(mut resolution) = resolution {
+                    head_parts = n + 1;
+                    resolution.head_parts = head_parts;
+                    resolution.ordered = self.ordered_arguments(&resolution, &parts[head_parts..]);
+                    resolution.expanded_parts = Some(parts.to_vec());
+                    self.call_resolution.insert(node, resolution);
+                    break;
                 }
-                break;
-            }
-
-            if let Some(builtin_id) = self.compiler.find_builtin(name) {
-                let call_resolution =
-                    self.resolve_builtin_call(builtin_id, unbound_node_id, &parts[n + 1..]);
-                self.call_resolution
-                    .insert(unbound_node_id, call_resolution);
-                break;
             }
         }
-
-        // TODO? If the call does not correspond to any existing decl, it is an external call
-
-        // Resolve args
-        for part in &parts[max_name_parts..] {
-            self.resolve_node(*part);
+        if !self.call_resolution.contains_key(&node) && !aliases.is_empty() {
+            let mut resolution = CallResolution::new(Decl::Builtin(crate::id::BuiltinId::ZERO));
+            resolution.external = true;
+            resolution.expanded_parts = Some(parts.to_vec());
+            self.call_resolution.insert(node, resolution);
         }
+        if aliases.is_empty() {
+            for part in &parts[head_parts..] {
+                self.resolve_node(*part);
+            }
+        }
+    }
+
+    fn validate_alias_cycle(&mut self, start: DeclId, node: NodeId) {
+        let mut seen = std::collections::HashSet::new();
+        let mut current = start;
+        loop {
+            if !seen.insert(current) {
+                self.error("Alias expansion cycle", node);
+                return;
+            }
+            let AstNode::Alias { old_name, .. } =
+                self.compiler.get_node(self.decl_nodes[current.get()])
+            else {
+                return;
+            };
+            let call = self.compiler.get_call(*old_name);
+            if call.has_caret {
+                return;
+            }
+            let words = call
+                .parts
+                .iter()
+                .take_while(|p| matches!(self.compiler.get_node(**p), AstNode::Name))
+                .count();
+            let scope = self
+                .alias_scopes
+                .get(&current)
+                .cloned()
+                .unwrap_or_else(|| self.scope_stack.clone());
+            let caller = std::mem::replace(&mut self.scope_stack, scope);
+            let target = (1..=words).rev().find_map(|n| {
+                let name = call.parts[..n]
+                    .iter()
+                    .map(|p| self.compiler.node_as_str(*p))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.find_decl(name.as_bytes())
+                    .map(|name| self.decl_resolution[&name])
+            });
+            self.scope_stack = caller;
+            let Some(target) = target else { return };
+            if !matches!(
+                self.compiler.get_node(self.decl_nodes[target.get()]),
+                AstNode::Alias { .. }
+            ) {
+                return;
+            }
+            current = target;
+        }
+    }
+
+    fn ordered_arguments(&self, resolution: &CallResolution, args: &[NodeId]) -> Vec<OrderedArg> {
+        let flags: Vec<(String, Option<char>, bool, ResolvedParam)> = match resolution.decl_id {
+            Decl::Builtin(id) => self.compiler.builtins[id.get()]
+                .signature()
+                .named
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    (
+                        f.long.clone(),
+                        f.short,
+                        f.arg.is_some(),
+                        ResolvedParam::Builtin(i),
+                    )
+                })
+                .collect(),
+            Decl::Custom(id) => match &self.decls[id.get()].info {
+                DeclarationInfo::Custom(info) => info
+                    .flags
+                    .iter()
+                    .map(|f| {
+                        (
+                            String::from_utf8_lossy(&f.long).into_owned(),
+                            f.short,
+                            true,
+                            ResolvedParam::Custom(f.param),
+                        )
+                    })
+                    .chain(info.switch_flags.iter().map(|f| {
+                        (
+                            String::from_utf8_lossy(&f.long).into_owned(),
+                            f.short,
+                            false,
+                            ResolvedParam::Custom(f.param),
+                        )
+                    }))
+                    .collect(),
+                _ => vec![],
+            },
+        };
+        let mut result = vec![];
+        let mut i = 0;
+        while let Some(&arg) = args.get(i) {
+            let ast = self.compiler.get_node(arg);
+            let flag_names: Vec<&(String, Option<char>, bool, ResolvedParam)> = match ast {
+                AstNode::FlagLong(name) => flags
+                    .iter()
+                    .filter(|f| f.0.as_bytes() == self.compiler.get_span_contents(*name))
+                    .collect(),
+                AstNode::FlagShort(name) | AstNode::FlagShortGroup(name) => self
+                    .compiler
+                    .node_as_str(*name)
+                    .chars()
+                    .filter_map(|ch| flags.iter().find(|f| f.1 == Some(ch)))
+                    .collect(),
+                _ => vec![],
+            };
+            if !flag_names.is_empty() {
+                for flag in flag_names {
+                    let value = if flag.2 {
+                        i += 1;
+                        args.get(i).copied()
+                    } else {
+                        None
+                    };
+                    let attached = value.is_some_and(|v| {
+                        self.compiler.spans[v.get()].start == self.compiler.spans[arg.get()].end + 1
+                            && self.compiler.source.get(self.compiler.spans[arg.get()].end)
+                                == Some(&b'=')
+                    });
+                    result.push(OrderedArg::Named {
+                        source: arg,
+                        name: flag.0.clone(),
+                        short: flag.1,
+                        value,
+                        attached,
+                        binding: Some(flag.3.clone()),
+                    });
+                }
+            } else {
+                let binding = resolution.resolved.iter().find_map(|r| match r {
+                    ResolvedArg::RequiedPosParam { param, value } if *value == arg => {
+                        Some(param.clone())
+                    }
+                    ResolvedArg::OptionalPosParam {
+                        param,
+                        value: Some(value),
+                    } if *value == arg => Some(param.clone()),
+                    ResolvedArg::RestParam { param, values } if values.contains(&arg) => {
+                        Some(param.clone())
+                    }
+                    _ => None,
+                });
+                result.push(match ast {
+                    AstNode::Spread(value) => OrderedArg::Spread {
+                        value: *value,
+                        binding,
+                    },
+                    _ => OrderedArg::Positional {
+                        value: arg,
+                        binding,
+                    },
+                });
+            }
+            i += 1;
+        }
+        result
     }
 
     fn resolve_custom_call(
@@ -655,6 +990,10 @@ impl<'a> Resolver<'a> {
             DeclarationInfo::Default => panic!("internal error: decl is not a custom decl"),
         };
 
+        let wrapped = matches!(
+            self.compiler.get_node(decl_node_id),
+            AstNode::Def { wrapped: true, .. }
+        );
         let mut resolved_args = vec![];
 
         let mut required_index = 0;
@@ -666,6 +1005,30 @@ impl<'a> Resolver<'a> {
         while args_index < args_len {
             let arg_node_id = args[args_index];
             let arg = self.compiler.ast_nodes[arg_node_id.get()];
+            let known_flag = match arg {
+                AstNode::FlagLong(name) => {
+                    custom_info
+                        .flags
+                        .iter()
+                        .any(|f| f.long == self.compiler.get_span_contents(name))
+                        || custom_info
+                            .switch_flags
+                            .iter()
+                            .any(|f| f.long == self.compiler.get_span_contents(name))
+                }
+                AstNode::FlagShort(name) | AstNode::FlagShortGroup(name) => {
+                    self.compiler.node_as_str(name).chars().all(|c| {
+                        custom_info.flags.iter().any(|f| f.short == Some(c))
+                            || custom_info.switch_flags.iter().any(|f| f.short == Some(c))
+                    })
+                }
+                _ => true,
+            };
+            if wrapped && !known_flag && custom_info.rest_param.is_some() {
+                rest_args.push(arg_node_id);
+                args_index += 1;
+                continue;
+            }
             match arg {
                 AstNode::FlagLong(flag_name) => {
                     let name = self.compiler.get_span_contents(flag_name).to_vec();
@@ -838,6 +1201,10 @@ impl<'a> Resolver<'a> {
         CallResolution {
             decl_id: call_id,
             resolved: resolved_args,
+            head_parts: 1,
+            ordered: vec![],
+            expanded_parts: None,
+            external: false,
         }
     }
 
@@ -1024,6 +1391,10 @@ impl<'a> Resolver<'a> {
         CallResolution {
             decl_id: Decl::Builtin(builtin_id),
             resolved: resolved_args,
+            head_parts: 1,
+            ordered: vec![],
+            expanded_parts: None,
+            external: false,
         }
     }
 
@@ -1064,6 +1435,36 @@ impl<'a> Resolver<'a> {
             self.enter_scope(node_id);
         }
 
+        let mut names = std::collections::HashSet::new();
+        for &inner in &block.nodes {
+            let name = match self.compiler.get_node(inner) {
+                AstNode::Def { name, .. } | AstNode::Extern { name, .. } => Some(*name),
+                AstNode::Alias { new_name, .. } => Some(*new_name),
+                _ => None,
+            };
+            if let Some(name) = name
+                && !names.insert(trim_decl_name(self.compiler.get_span_contents(name)).to_vec())
+            {
+                self.error("Duplicate command declaration in the same scope", name);
+            }
+            match self.compiler.get_node(inner) {
+                AstNode::Def {
+                    name,
+                    params,
+                    type_params,
+                    ..
+                } => self.define_custom_decl(*name, *params, *type_params, inner),
+                AstNode::Extern { name, params } => {
+                    self.define_custom_decl(*name, *params, None, inner)
+                }
+                AstNode::Alias { new_name, .. } => {
+                    self.define_decl(*new_name, inner);
+                    self.alias_scopes
+                        .insert(self.decl_resolution[new_name], self.scope_stack.clone());
+                }
+                _ => (),
+            }
+        }
         for inner_node_id in &block.nodes {
             self.resolve_node(*inner_node_id);
         }

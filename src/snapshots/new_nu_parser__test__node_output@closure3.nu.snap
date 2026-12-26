@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/closure3.nu
 ---
@@ -61,7 +62,22 @@ input_file: tests/closure3.nu
 23: stream<binary>
 24: stream<binary>
 ==== IR ====
-register_count: 0
+register_count: 3
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 20): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(19), is_mutable: false } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Closure(BlockId(0)) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(7), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 6 }) }
+6: Collect { src_dst: RegId(1) }
+7: GlobFrom { src_dst: RegId(1), no_expand: false }
+8: LoadVariable { dst: RegId(2), var_id: VarId(7), preserve_origin: false }
+9: Collect { src_dst: RegId(2) }
+10: PushPositional { src: RegId(1) }
+11: PushPositional { src: RegId(2) }
+12: RedirectOut { mode: Caller }
+13: RedirectErr { mode: Caller }
+14: LoadLiteral { dst: RegId(0), lit: Empty }
+15: Call { decl_id: DeclId(142), src_dst: RegId(0) }
+16: Return { src: RegId(0) }

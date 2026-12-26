@@ -1,0 +1,204 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_closures.nu
+---
+==== COMPILER ====
+0: Variable (51 to 60) "increment"
+1: Name (65 to 70) "value"
+2: Name (72 to 75) "int"
+3: Type { name: NodeId(2), args: None, optional: false } (72 to 75)
+4: PosParam { name: NodeId(1), ty: Some(NodeId(3)), custom_completion: None, default: None, is_optional: false } (65 to 75)
+5: Params(ParamsId(0)) (64 to 76) - sub_nodes: 4
+6: Variable (77 to 83) "$value"
+7: Plus (84 to 85)
+8: Int (86 to 87) "1"
+9: BinaryOp { lhs: NodeId(6), op: NodeId(7), rhs: NodeId(8) } (77 to 87)
+10: Block(BlockId(0)) (77 to 87) - sub_nodes: 9
+11: Closure { params: Some(NodeId(5)), block: NodeId(10) } (63 to 88)
+12: PipeElement { expr: NodeId(11), redirection: None } (63 to 88)
+13: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(12), is_mutable: false } (47 to 88)
+14: Variable (93 to 102) "predicate"
+15: Name (104 to 111) "closure"
+16: Type { name: NodeId(15), args: None, optional: false } (104 to 111)
+17: Name (116 to 121) "value"
+18: Name (123 to 129) "number"
+19: Type { name: NodeId(18), args: None, optional: false } (123 to 129)
+20: PosParam { name: NodeId(17), ty: Some(NodeId(19)), custom_completion: None, default: None, is_optional: false } (116 to 129)
+21: Params(ParamsId(1)) (115 to 130) - sub_nodes: 20
+22: Variable (131 to 137) "$value"
+23: GreaterThan (138 to 139)
+24: Int (140 to 141) "0"
+25: BinaryOp { lhs: NodeId(22), op: NodeId(23), rhs: NodeId(24) } (131 to 141)
+26: Block(BlockId(1)) (131 to 141) - sub_nodes: 25
+27: Closure { params: Some(NodeId(21)), block: NodeId(26) } (114 to 142)
+28: PipeElement { expr: NodeId(27), redirection: None } (114 to 142)
+29: Let { variable_name: NodeId(14), ty: Some(NodeId(16)), initializer: NodeId(28), is_mutable: false } (89 to 142)
+30: Variable (205 to 214) "less_than"
+31: Name (219 to 223) "left"
+32: Name (225 to 231) "number"
+33: Type { name: NodeId(32), args: None, optional: false } (225 to 231)
+34: PosParam { name: NodeId(31), ty: Some(NodeId(33)), custom_completion: None, default: None, is_optional: false } (219 to 231)
+35: Name (233 to 238) "right"
+36: Name (240 to 246) "number"
+37: Type { name: NodeId(36), args: None, optional: false } (240 to 246)
+38: PosParam { name: NodeId(35), ty: Some(NodeId(37)), custom_completion: None, default: None, is_optional: false } (233 to 246)
+39: Params(ParamsId(2)) (218 to 247) - sub_nodes: 34,38
+40: Variable (248 to 253) "$left"
+41: LessThan (254 to 255)
+42: Variable (256 to 262) "$right"
+43: BinaryOp { lhs: NodeId(40), op: NodeId(41), rhs: NodeId(42) } (248 to 262)
+44: Block(BlockId(2)) (248 to 262) - sub_nodes: 43
+45: Closure { params: Some(NodeId(39)), block: NodeId(44) } (217 to 263)
+46: PipeElement { expr: NodeId(45), redirection: None } (217 to 263)
+47: Let { variable_name: NodeId(30), ty: None, initializer: NodeId(46), is_mutable: false } (201 to 263)
+48: Variable (344 to 360) "untyped_identity"
+49: Name (365 to 370) "value"
+50: PosParam { name: NodeId(49), ty: None, custom_completion: None, default: None, is_optional: false } (365 to 370)
+51: Params(ParamsId(3)) (364 to 371) - sub_nodes: 50
+52: Variable (372 to 378) "$value"
+53: Block(BlockId(3)) (372 to 378) - sub_nodes: 52
+54: Closure { params: Some(NodeId(51)), block: NodeId(53) } (363 to 379)
+55: PipeElement { expr: NodeId(54), redirection: None } (363 to 379)
+56: Let { variable_name: NodeId(48), ty: None, initializer: NodeId(55), is_mutable: false } (340 to 379)
+57: Variable (452 to 464) "invalid_body"
+58: Name (469 to 474) "value"
+59: Name (476 to 482) "string"
+60: Type { name: NodeId(59), args: None, optional: false } (476 to 482)
+61: PosParam { name: NodeId(58), ty: Some(NodeId(60)), custom_completion: None, default: None, is_optional: false } (469 to 482)
+62: Params(ParamsId(4)) (468 to 483) - sub_nodes: 61
+63: Variable (484 to 490) "$value"
+64: Plus (491 to 492)
+65: Int (493 to 494) "1"
+66: BinaryOp { lhs: NodeId(63), op: NodeId(64), rhs: NodeId(65) } (484 to 494)
+67: Block(BlockId(4)) (484 to 494) - sub_nodes: 66
+68: Closure { params: Some(NodeId(62)), block: NodeId(67) } (467 to 495)
+69: PipeElement { expr: NodeId(68), redirection: None } (467 to 495)
+70: Let { variable_name: NodeId(57), ty: None, initializer: NodeId(69), is_mutable: false } (448 to 495)
+71: Variable (556 to 573) "invalid_condition"
+72: Name (578 to 583) "value"
+73: Name (585 to 588) "int"
+74: Type { name: NodeId(73), args: None, optional: false } (585 to 588)
+75: PosParam { name: NodeId(72), ty: Some(NodeId(74)), custom_completion: None, default: None, is_optional: false } (578 to 588)
+76: Params(ParamsId(5)) (577 to 589) - sub_nodes: 75
+77: Variable (593 to 599) "$value"
+78: Int (602 to 603) "1"
+79: Block(BlockId(5)) (600 to 606) - sub_nodes: 78
+80: Int (613 to 614) "0"
+81: Block(BlockId(6)) (611 to 616) - sub_nodes: 80
+82: If { condition: NodeId(77), then_block: NodeId(79), else_block: Some(NodeId(81)) } (590 to 616)
+83: Block(BlockId(7)) (590 to 616) - sub_nodes: 82
+84: Closure { params: Some(NodeId(76)), block: NodeId(83) } (576 to 617)
+85: PipeElement { expr: NodeId(84), redirection: None } (576 to 617)
+86: Let { variable_name: NodeId(71), ty: None, initializer: NodeId(85), is_mutable: false } (552 to 617)
+87: Block(BlockId(8)) (0 to 618) - sub_nodes: 13,29,47,56,70,86
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(87)
+  variables: [ increment: NodeId(0), invalid_body: NodeId(57), invalid_condition: NodeId(71), less_than: NodeId(30), predicate: NodeId(14), untyped_identity: NodeId(48) ]
+1: Frame Scope, node_id: NodeId(10)
+  variables: [ value: NodeId(1) ]
+2: Frame Scope, node_id: NodeId(26)
+  variables: [ value: NodeId(17) ]
+3: Frame Scope, node_id: NodeId(44)
+  variables: [ left: NodeId(31), right: NodeId(35) ]
+4: Frame Scope, node_id: NodeId(53)
+  variables: [ value: NodeId(49) ]
+5: Frame Scope, node_id: NodeId(67)
+  variables: [ value: NodeId(58) ]
+6: Frame Scope, node_id: NodeId(83)
+  variables: [ value: NodeId(72) ]
+7: Frame Scope, node_id: NodeId(79) (empty)
+8: Frame Scope, node_id: NodeId(81) (empty)
+==== TYPES ====
+0: closure
+1: unknown
+2: unknown
+3: int
+4: int
+5: forbidden
+6: int
+7: forbidden
+8: int
+9: int
+10: int
+11: closure
+12: closure
+13: ()
+14: closure
+15: unknown
+16: closure
+17: unknown
+18: unknown
+19: number
+20: number
+21: forbidden
+22: number
+23: forbidden
+24: int
+25: bool
+26: bool
+27: closure
+28: closure
+29: ()
+30: closure
+31: unknown
+32: unknown
+33: number
+34: number
+35: unknown
+36: unknown
+37: number
+38: number
+39: forbidden
+40: number
+41: forbidden
+42: number
+43: bool
+44: bool
+45: closure
+46: closure
+47: ()
+48: closure
+49: unknown
+50: any
+51: forbidden
+52: any
+53: any
+54: closure
+55: closure
+56: ()
+57: closure
+58: unknown
+59: unknown
+60: string
+61: string
+62: forbidden
+63: string
+64: forbidden
+65: int
+66: string
+67: string
+68: closure
+69: closure
+70: ()
+71: closure
+72: unknown
+73: unknown
+74: int
+75: int
+76: forbidden
+77: int
+78: int
+79: int
+80: int
+81: int
+82: int
+83: int
+84: closure
+85: closure
+86: ()
+87: ()
+==== TYPE ERRORS ====
+Error (NodeId 65): Expected string, got int
+Error (NodeId 77): Expected bool, got int

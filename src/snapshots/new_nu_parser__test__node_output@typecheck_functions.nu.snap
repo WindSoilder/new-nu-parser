@@ -1,0 +1,229 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_functions.nu
+---
+==== COMPILER ====
+0: Name (4 to 10) "square"
+1: Name (12 to 17) "value"
+2: Name (19 to 25) "number"
+3: Type { name: NodeId(2), args: None, optional: false } (19 to 25)
+4: PosParam { name: NodeId(1), ty: Some(NodeId(3)), custom_completion: None, default: None, is_optional: false } (12 to 25)
+5: Params(ParamsId(0)) (11 to 26) - sub_nodes: 4
+6: Name (29 to 36) "nothing"
+7: Type { name: NodeId(6), args: None, optional: false } (29 to 36)
+8: Name (40 to 46) "number"
+9: Type { name: NodeId(8), args: None, optional: false } (40 to 46)
+10: InOutType(NodeId(7), NodeId(9)) (29 to 47)
+11: InOutTypes(InOutTypesId(0)) (29 to 47) - sub_nodes: 10
+12: Variable (51 to 57) "$value"
+13: Multiply (58 to 59)
+14: Variable (60 to 66) "$value"
+15: BinaryOp { lhs: NodeId(12), op: NodeId(13), rhs: NodeId(14) } (51 to 66)
+16: Block(BlockId(0)) (47 to 68) - sub_nodes: 15
+17: Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(5), in_out_types: Some(NodeId(11)), block: NodeId(16), env: false, wrapped: false } (0 to 68)
+18: Name (74 to 83) "singleton"
+19: Name (85 to 90) "value"
+20: Name (92 to 95) "int"
+21: Type { name: NodeId(20), args: None, optional: false } (92 to 95)
+22: PosParam { name: NodeId(19), ty: Some(NodeId(21)), custom_completion: None, default: None, is_optional: false } (85 to 95)
+23: Params(ParamsId(1)) (84 to 96) - sub_nodes: 22
+24: Name (99 to 106) "nothing"
+25: Type { name: NodeId(24), args: None, optional: false } (99 to 106)
+26: Name (110 to 114) "list"
+27: Name (115 to 118) "int"
+28: Type { name: NodeId(27), args: None, optional: false } (115 to 118)
+29: TypeArgs(TypeArgsId(0)) (114 to 119) - sub_nodes: 28
+30: Type { name: NodeId(26), args: Some(NodeId(29)), optional: false } (110 to 114)
+31: InOutType(NodeId(25), NodeId(30)) (99 to 120)
+32: InOutTypes(InOutTypesId(1)) (99 to 120) - sub_nodes: 31
+33: Variable (125 to 131) "$value"
+34: List(ListId(0)) (124 to 131) - sub_nodes: 33
+35: Block(BlockId(1)) (120 to 134) - sub_nodes: 34
+36: Def { attributes: None, name: NodeId(18), type_params: None, params: NodeId(23), in_out_types: Some(NodeId(32)), block: NodeId(35), env: false, wrapped: false } (70 to 134)
+37: Variable (140 to 151) "squared_int"
+38: Name (153 to 159) "number"
+39: Type { name: NodeId(38), args: None, optional: false } (153 to 159)
+40: Name (162 to 168) "square"
+41: Int (169 to 170) "4"
+42: Call(CallId(0)) (162 to 170) - sub_nodes: 40,41
+43: PipeElement { expr: NodeId(42), redirection: None } (162 to 170)
+44: Let { variable_name: NodeId(37), ty: Some(NodeId(39)), initializer: NodeId(43), is_mutable: false } (136 to 170)
+45: Variable (175 to 188) "squared_float"
+46: Name (190 to 196) "number"
+47: Type { name: NodeId(46), args: None, optional: false } (190 to 196)
+48: Name (199 to 205) "square"
+49: Float (206 to 209) "2.5"
+50: Call(CallId(1)) (199 to 209) - sub_nodes: 48,49
+51: PipeElement { expr: NodeId(50), redirection: None } (199 to 209)
+52: Let { variable_name: NodeId(45), ty: Some(NodeId(47)), initializer: NodeId(51), is_mutable: false } (171 to 209)
+53: Variable (214 to 222) "one_item"
+54: Name (224 to 228) "list"
+55: Name (229 to 232) "int"
+56: Type { name: NodeId(55), args: None, optional: false } (229 to 232)
+57: TypeArgs(TypeArgsId(1)) (228 to 233) - sub_nodes: 56
+58: Type { name: NodeId(54), args: Some(NodeId(57)), optional: false } (224 to 228)
+59: Name (236 to 245) "singleton"
+60: Int (246 to 247) "1"
+61: Call(CallId(2)) (236 to 247) - sub_nodes: 59,60
+62: PipeElement { expr: NodeId(61), redirection: None } (236 to 247)
+63: Let { variable_name: NodeId(53), ty: Some(NodeId(58)), initializer: NodeId(62), is_mutable: false } (210 to 247)
+64: Variable (293 to 305) "bad_argument"
+65: Name (308 to 314) "square"
+66: String (315 to 321) ""four""
+67: Call(CallId(3)) (308 to 321) - sub_nodes: 65,66
+68: PipeElement { expr: NodeId(67), redirection: None } (308 to 321)
+69: Let { variable_name: NodeId(64), ty: None, initializer: NodeId(68), is_mutable: false } (289 to 321)
+70: Variable (367 to 380) "bad_singleton"
+71: Name (383 to 392) "singleton"
+72: Float (393 to 396) "1.5"
+73: Call(CallId(4)) (383 to 396) - sub_nodes: 71,72
+74: PipeElement { expr: NodeId(73), redirection: None } (383 to 396)
+75: Let { variable_name: NodeId(70), ty: None, initializer: NodeId(74), is_mutable: false } (363 to 396)
+76: Name (465 to 484) "wrong_scalar_output"
+77: Params(ParamsId(2)) (485 to 487) - sub_nodes is empty
+78: Name (490 to 497) "nothing"
+79: Type { name: NodeId(78), args: None, optional: false } (490 to 497)
+80: Name (501 to 504) "int"
+81: Type { name: NodeId(80), args: None, optional: false } (501 to 504)
+82: InOutType(NodeId(79), NodeId(81)) (490 to 505)
+83: InOutTypes(InOutTypesId(2)) (490 to 505) - sub_nodes: 82
+84: String (509 to 521) ""not an int""
+85: Block(BlockId(2)) (505 to 523) - sub_nodes: 84
+86: Def { attributes: None, name: NodeId(76), type_params: None, params: NodeId(77), in_out_types: Some(NodeId(83)), block: NodeId(85), env: false, wrapped: false } (461 to 523)
+87: Name (599 to 616) "wrong_list_output"
+88: Params(ParamsId(3)) (617 to 619) - sub_nodes is empty
+89: Name (622 to 629) "nothing"
+90: Type { name: NodeId(89), args: None, optional: false } (622 to 629)
+91: Name (633 to 637) "list"
+92: Name (638 to 641) "int"
+93: Type { name: NodeId(92), args: None, optional: false } (638 to 641)
+94: TypeArgs(TypeArgsId(2)) (637 to 642) - sub_nodes: 93
+95: Type { name: NodeId(91), args: Some(NodeId(94)), optional: false } (633 to 637)
+96: InOutType(NodeId(90), NodeId(95)) (622 to 643)
+97: InOutTypes(InOutTypesId(3)) (622 to 643) - sub_nodes: 96
+98: String (648 to 660) ""not an int""
+99: List(ListId(1)) (647 to 660) - sub_nodes: 98
+100: Block(BlockId(3)) (643 to 663) - sub_nodes: 99
+101: Def { attributes: None, name: NodeId(87), type_params: None, params: NodeId(88), in_out_types: Some(NodeId(97)), block: NodeId(100), env: false, wrapped: false } (595 to 663)
+102: Block(BlockId(4)) (0 to 664) - sub_nodes: 17,36,...,86,101
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(102)
+  variables: [ bad_argument: NodeId(64), bad_singleton: NodeId(70), one_item: NodeId(53), squared_float: NodeId(45), squared_int: NodeId(37) ]
+      decls: [ singleton: NodeId(18), square: NodeId(0), wrong_list_output: NodeId(87), wrong_scalar_output: NodeId(76) ]
+1: Frame Scope, node_id: NodeId(16)
+  variables: [ value: NodeId(1) ]
+2: Frame Scope, node_id: NodeId(35)
+  variables: [ value: NodeId(19) ]
+3: Frame Scope, node_id: NodeId(85) (empty)
+4: Frame Scope, node_id: NodeId(100) (empty)
+==== TYPES ====
+0: unknown
+1: unknown
+2: unknown
+3: number
+4: number
+5: forbidden
+6: unknown
+7: nothing
+8: unknown
+9: number
+10: unknown
+11: unknown
+12: number
+13: forbidden
+14: number
+15: number
+16: number
+17: ()
+18: unknown
+19: unknown
+20: unknown
+21: int
+22: int
+23: forbidden
+24: unknown
+25: nothing
+26: unknown
+27: unknown
+28: int
+29: forbidden
+30: list<int>
+31: unknown
+32: unknown
+33: int
+34: list<int>
+35: list<int>
+36: ()
+37: number
+38: unknown
+39: number
+40: unknown
+41: int
+42: number
+43: number
+44: ()
+45: number
+46: unknown
+47: number
+48: unknown
+49: float
+50: number
+51: number
+52: ()
+53: list<int>
+54: unknown
+55: unknown
+56: int
+57: forbidden
+58: list<int>
+59: unknown
+60: int
+61: list<int>
+62: list<int>
+63: ()
+64: number
+65: unknown
+66: string
+67: number
+68: number
+69: ()
+70: list<int>
+71: unknown
+72: float
+73: list<int>
+74: list<int>
+75: ()
+76: unknown
+77: forbidden
+78: unknown
+79: nothing
+80: unknown
+81: int
+82: unknown
+83: unknown
+84: string
+85: string
+86: ()
+87: unknown
+88: forbidden
+89: unknown
+90: nothing
+91: unknown
+92: unknown
+93: int
+94: forbidden
+95: list<int>
+96: unknown
+97: unknown
+98: string
+99: list<string>
+100: list<string>
+101: ()
+102: ()
+==== TYPE ERRORS ====
+Error (NodeId 66): Expected number, got string
+Error (NodeId 72): Expected int, got float
+Error (NodeId 85): Block output type `string` does not match any of the declared output types: `int`
+Error (NodeId 100): Block output type `list<string>` does not match any of the declared output types: `list<int>`

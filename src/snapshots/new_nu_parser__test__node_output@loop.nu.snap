@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/loop.nu
 ---
@@ -36,8 +37,8 @@ input_file: tests/loop.nu
 5: forbidden
 6: int
 7: bool
-8: ()
-9: ()
+8: bottom
+9: bottom
 10: ()
 11: int
 12: forbidden
@@ -47,7 +48,30 @@ input_file: tests/loop.nu
 16: ()
 17: ()
 ==== IR ====
-register_count: 0
+register_count: 4
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 3): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: true } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Int(0) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(5), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadLiteral { dst: RegId(0), lit: Empty }
+6: LoadVariable { dst: RegId(1), var_id: VarId(5), preserve_origin: false }
+7: Collect { src_dst: RegId(1) }
+8: LoadLiteral { dst: RegId(2), lit: Int(10) }
+9: Collect { src_dst: RegId(2) }
+10: BinaryOp { lhs_dst: RegId(1), op: Comparison(GreaterThan), rhs: RegId(2) }
+11: Collect { src_dst: RegId(1) }
+12: BranchIf { cond: RegId(1), index: 15 }
+13: LoadLiteral { dst: RegId(0), lit: Empty }
+14: Jump { index: 16 }
+15: Jump { index: 23 }
+16: Drain { src: RegId(0) }
+17: LoadLiteral { dst: RegId(3), lit: Int(1) }
+18: Collect { src_dst: RegId(3) }
+19: UpdateVarBinaryOp { update: VarBinaryOp { var_id: VarId(5), var_span: Span[59..61], path: [], op: Spanned { item: Math(Add), span: Span[62..64] } }, rhs: RegId(3) }
+20: LoadLiteral { dst: RegId(0), lit: Empty }
+21: Drain { src: RegId(0) }
+22: Jump { index: 6 }
+23: LoadLiteral { dst: RegId(0), lit: Empty }
+24: Return { src: RegId(0) }

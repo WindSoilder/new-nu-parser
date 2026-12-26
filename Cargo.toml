@@ -9,10 +9,13 @@ edition = "2024"
 tracy-client = { version = "0.19.0", default-features = false } # for tracy v0.14.1
 logos = "0.16"
 ariadne = "0.6"
-nu-protocol = "0.116"
-nu-engine = "0.116"
-nu-derive-value = "0.116"
-nu-utils = "0.116"
+# Use the same IR and engine types as the adjacent Nushell checkout.
+nu-protocol = { path = "../nushell/crates/nu-protocol", version = "0.118.1" }
+nu-cmd-lang = { path = "../nushell/crates/nu-cmd-lang", version = "0.118.1" }
+nu-command = { path = "../nushell/crates/nu-command", version = "0.118.1", default-features = false, features = ["os"] }
+nu-engine = { path = "../nushell/crates/nu-engine", version = "0.118.1" }
+nu-derive-value = { path = "../nushell/crates/nu-derive-value", version = "0.118.1" }
+nu-utils = { path = "../nushell/crates/nu-utils", version = "0.118.1" }
 serde = { version = "1.0", features = ["derive"] }
 
 [profile.profiling]
@@ -35,8 +38,7 @@ path = "src/lib.rs"
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["glob"] }
 tango-bench = "0.8"
-nu-parser = "0.116"
-nu-cmd-lang = "0.116"
+nu-parser = { path = "../nushell/crates/nu-parser", version = "0.118.1" }
 
 [[bench]]
 name = "benchmarks"

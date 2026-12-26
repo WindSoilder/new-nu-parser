@@ -1,0 +1,207 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_variables.nu
+---
+==== COMPILER ====
+0: Variable (60 to 67) "integer"
+1: Int (70 to 72) "42"
+2: PipeElement { expr: NodeId(1), redirection: None } (70 to 72)
+3: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } (56 to 72)
+4: Variable (77 to 91) "copied_integer"
+5: Variable (94 to 102) "$integer"
+6: PipeElement { expr: NodeId(5), redirection: None } (94 to 102)
+7: Let { variable_name: NodeId(4), ty: None, initializer: NodeId(6), is_mutable: false } (73 to 102)
+8: Variable (107 to 121) "widened_number"
+9: Name (123 to 129) "number"
+10: Type { name: NodeId(9), args: None, optional: false } (123 to 129)
+11: Variable (132 to 147) "$copied_integer"
+12: PipeElement { expr: NodeId(11), redirection: None } (132 to 147)
+13: Let { variable_name: NodeId(8), ty: Some(NodeId(10)), initializer: NodeId(12), is_mutable: false } (103 to 147)
+14: Variable (195 to 210) "selected_number"
+15: True (216 to 220)
+16: Variable (223 to 231) "$integer"
+17: Block(BlockId(0)) (221 to 234) - sub_nodes: 16
+18: Float (241 to 244) "2.5"
+19: Block(BlockId(1)) (239 to 246) - sub_nodes: 18
+20: If { condition: NodeId(15), then_block: NodeId(17), else_block: Some(NodeId(19)) } (213 to 246)
+21: PipeElement { expr: NodeId(20), redirection: None } (213 to 246)
+22: Let { variable_name: NodeId(14), ty: None, initializer: NodeId(21), is_mutable: false } (191 to 246)
+23: Variable (304 to 317) "integer_items"
+24: Int (321 to 322) "1"
+25: Int (324 to 325) "2"
+26: Int (327 to 328) "3"
+27: List(ListId(0)) (320 to 328) - sub_nodes: 24,25,26
+28: PipeElement { expr: NodeId(27), redirection: None } (320 to 329)
+29: Let { variable_name: NodeId(23), ty: None, initializer: NodeId(28), is_mutable: false } (300 to 329)
+30: Variable (334 to 338) "item"
+31: Variable (342 to 356) "$integer_items"
+32: Variable (365 to 376) "copied_item"
+33: Variable (379 to 384) "$item"
+34: PipeElement { expr: NodeId(33), redirection: None } (379 to 384)
+35: Let { variable_name: NodeId(32), ty: None, initializer: NodeId(34), is_mutable: false } (361 to 384)
+36: Block(BlockId(2)) (357 to 386) - sub_nodes: 35
+37: For { variable: NodeId(30), range: NodeId(31), block: NodeId(36) } (330 to 386)
+38: Variable (461 to 474) "before_shadow"
+39: Variable (477 to 485) "$integer"
+40: PipeElement { expr: NodeId(39), redirection: None } (477 to 485)
+41: Let { variable_name: NodeId(38), ty: None, initializer: NodeId(40), is_mutable: false } (457 to 485)
+42: Variable (490 to 497) "integer"
+43: String (500 to 510) ""shadowed""
+44: PipeElement { expr: NodeId(43), redirection: None } (500 to 510)
+45: Let { variable_name: NodeId(42), ty: None, initializer: NodeId(44), is_mutable: false } (486 to 510)
+46: Variable (515 to 527) "after_shadow"
+47: Variable (530 to 538) "$integer"
+48: PipeElement { expr: NodeId(47), redirection: None } (530 to 538)
+49: Let { variable_name: NodeId(46), ty: None, initializer: NodeId(48), is_mutable: false } (511 to 538)
+50: Variable (540 to 555) "$copied_integer"
+51: Variable (556 to 571) "$widened_number"
+52: Variable (572 to 588) "$selected_number"
+53: Variable (589 to 603) "$before_shadow"
+54: Variable (604 to 617) "$after_shadow"
+55: Block(BlockId(3)) (0 to 618) - sub_nodes: 3,7,...,53,54
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(55)
+  variables: [ after_shadow: NodeId(46), before_shadow: NodeId(38), copied_integer: NodeId(4), integer: NodeId(42), integer_items: NodeId(23), selected_number: NodeId(14), widened_number: NodeId(8) ]
+1: Frame Scope, node_id: NodeId(17) (empty)
+2: Frame Scope, node_id: NodeId(19) (empty)
+3: Frame Scope, node_id: NodeId(36)
+  variables: [ copied_item: NodeId(32), item: NodeId(30) ]
+==== TYPES ====
+0: int
+1: int
+2: int
+3: ()
+4: int
+5: int
+6: int
+7: ()
+8: number
+9: unknown
+10: number
+11: int
+12: int
+13: ()
+14: number
+15: bool
+16: int
+17: int
+18: float
+19: float
+20: number
+21: number
+22: ()
+23: list<int>
+24: int
+25: int
+26: int
+27: list<int>
+28: list<int>
+29: ()
+30: int
+31: list<int>
+32: int
+33: int
+34: int
+35: ()
+36: ()
+37: ()
+38: int
+39: int
+40: int
+41: ()
+42: string
+43: string
+44: string
+45: ()
+46: string
+47: string
+48: string
+49: ()
+50: int
+51: number
+52: number
+53: int
+54: string
+55: string
+==== IR ====
+register_count: 6
+file_count: 0
+0: LoadLiteral { dst: RegId(0), lit: Int(42) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(5), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadVariable { dst: RegId(0), var_id: VarId(5), preserve_origin: false }
+6: Collect { src_dst: RegId(0) }
+7: StoreVariable { var_id: VarId(6), src: RegId(0) }
+8: LoadLiteral { dst: RegId(0), lit: Empty }
+9: Drain { src: RegId(0) }
+10: LoadVariable { dst: RegId(0), var_id: VarId(6), preserve_origin: false }
+11: Collect { src_dst: RegId(0) }
+12: StoreVariable { var_id: VarId(7), src: RegId(0) }
+13: LoadLiteral { dst: RegId(0), lit: Empty }
+14: Drain { src: RegId(0) }
+15: LoadLiteral { dst: RegId(1), lit: Bool(true) }
+16: Collect { src_dst: RegId(1) }
+17: BranchIf { cond: RegId(1), index: 20 }
+18: LoadLiteral { dst: RegId(0), lit: Float(2.5) }
+19: Jump { index: 21 }
+20: LoadVariable { dst: RegId(0), var_id: VarId(5), preserve_origin: false }
+21: Collect { src_dst: RegId(0) }
+22: StoreVariable { var_id: VarId(8), src: RegId(0) }
+23: LoadLiteral { dst: RegId(0), lit: Empty }
+24: Drain { src: RegId(0) }
+25: LoadLiteral { dst: RegId(0), lit: List { capacity: 3 } }
+26: LoadLiteral { dst: RegId(2), lit: Int(1) }
+27: Collect { src_dst: RegId(2) }
+28: ListPush { src_dst: RegId(0), item: RegId(2) }
+29: LoadLiteral { dst: RegId(3), lit: Int(2) }
+30: Collect { src_dst: RegId(3) }
+31: ListPush { src_dst: RegId(0), item: RegId(3) }
+32: LoadLiteral { dst: RegId(4), lit: Int(3) }
+33: Collect { src_dst: RegId(4) }
+34: ListPush { src_dst: RegId(0), item: RegId(4) }
+35: Collect { src_dst: RegId(0) }
+36: StoreVariable { var_id: VarId(9), src: RegId(0) }
+37: LoadLiteral { dst: RegId(0), lit: Empty }
+38: Drain { src: RegId(0) }
+39: LoadLiteral { dst: RegId(0), lit: Empty }
+40: LoadVariable { dst: RegId(5), var_id: VarId(9), preserve_origin: false }
+41: Iterate { dst: RegId(0), stream: RegId(5), end_index: 49 }
+42: StoreVariable { var_id: VarId(10), src: RegId(0) }
+43: LoadVariable { dst: RegId(0), var_id: VarId(10), preserve_origin: false }
+44: Collect { src_dst: RegId(0) }
+45: StoreVariable { var_id: VarId(11), src: RegId(0) }
+46: LoadLiteral { dst: RegId(0), lit: Empty }
+47: Drain { src: RegId(0) }
+48: Jump { index: 41 }
+49: Drop { src: RegId(5) }
+50: LoadLiteral { dst: RegId(0), lit: Empty }
+51: Drain { src: RegId(0) }
+52: LoadVariable { dst: RegId(0), var_id: VarId(5), preserve_origin: false }
+53: Collect { src_dst: RegId(0) }
+54: StoreVariable { var_id: VarId(12), src: RegId(0) }
+55: LoadLiteral { dst: RegId(0), lit: Empty }
+56: Drain { src: RegId(0) }
+57: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 0, len: 8 }) }
+58: Collect { src_dst: RegId(0) }
+59: StoreVariable { var_id: VarId(13), src: RegId(0) }
+60: LoadLiteral { dst: RegId(0), lit: Empty }
+61: Drain { src: RegId(0) }
+62: LoadVariable { dst: RegId(0), var_id: VarId(13), preserve_origin: false }
+63: Collect { src_dst: RegId(0) }
+64: StoreVariable { var_id: VarId(14), src: RegId(0) }
+65: LoadLiteral { dst: RegId(0), lit: Empty }
+66: Drain { src: RegId(0) }
+67: LoadVariable { dst: RegId(0), var_id: VarId(6), preserve_origin: false }
+68: Drain { src: RegId(0) }
+69: LoadVariable { dst: RegId(0), var_id: VarId(7), preserve_origin: false }
+70: Drain { src: RegId(0) }
+71: LoadVariable { dst: RegId(0), var_id: VarId(8), preserve_origin: false }
+72: Drain { src: RegId(0) }
+73: LoadVariable { dst: RegId(0), var_id: VarId(12), preserve_origin: false }
+74: Drain { src: RegId(0) }
+75: LoadVariable { dst: RegId(0), var_id: VarId(14), preserve_origin: false }
+76: Return { src: RegId(0) }

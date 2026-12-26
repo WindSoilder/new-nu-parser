@@ -52,10 +52,14 @@ impl<T> Spanned<T> {
 
 #[derive(Clone)]
 pub struct Compiler {
+    /// Root of the most recently parsed source file.
+    pub root: Option<NodeId>,
     // Core information, indexed by NodeId:
     pub spans: Vec<Span>,
     pub ast_nodes: Vec<AstNode>,
     pub node_types: Vec<TypeId>,
+    /// Complete type information for the most recent typechecking pass.
+    pub type_info: Option<Types>,
     // node_lifetimes: Vec<AllocationLifetime>,
     pub blocks: Vec<Block>,                // Blocks, indexed by BlockId
     pub params: Vec<Params>,               // Params, indexed by ParamsId
@@ -96,6 +100,11 @@ pub struct Compiler {
 
     /// Mapping of builtin's id-> Command
     pub builtins: Vec<Box<dyn Command>>,
+    pub runtime_keywords: std::collections::HashSet<BuiltinId>,
+    pub runtime_commands: HashMap<BuiltinId, nu_protocol::DeclId>,
+    pub builtin_signatures: HashMap<BuiltinId, nu_protocol::Signature>,
+    pub command_redirections:
+        HashMap<BuiltinId, (Option<nu_protocol::OutDest>, Option<nu_protocol::OutDest>)>,
     pub builtins_map: HashMap<Vec<u8>, BuiltinId>,
 
     // Definitions:
@@ -118,9 +127,11 @@ impl Default for Compiler {
 impl Compiler {
     pub fn new() -> Self {
         let mut compiler = Self {
+            root: None,
             spans: vec![],
             ast_nodes: vec![],
             node_types: vec![],
+            type_info: None,
             blocks: vec![],
             params: vec![],
             in_out_types: vec![],
@@ -147,6 +158,10 @@ impl Compiler {
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
             builtins: vec![],
+            runtime_keywords: std::collections::HashSet::new(),
+            runtime_commands: HashMap::new(),
+            builtin_signatures: HashMap::new(),
+            command_redirections: HashMap::new(),
             builtins_map: HashMap::new(),
 
             // variables: vec![],
@@ -158,6 +173,36 @@ impl Compiler {
         };
         compiler.register_builtins();
         compiler
+    }
+
+    /// Import the visible commands of the engine that will execute this compiler.
+    pub fn with_engine(engine: &nu_protocol::engine::EngineState) -> Self {
+        let mut compiler = Self::new();
+        compiler.import_commands(engine);
+        compiler
+    }
+
+    pub fn import_commands(&mut self, engine: &nu_protocol::engine::EngineState) {
+        for (name, id) in engine.get_decls_sorted(false) {
+            if engine.find_decl(&name, &[]) != Some(id) {
+                continue;
+            }
+            let command = engine.get_decl(id);
+            let signature = command.signature();
+            let builtin = BuiltinId::new(self.builtins.len());
+            self.builtins
+                .push(Box::new(crate::protocol::command::RuntimeCommand(
+                    signature.clone(),
+                )));
+            self.builtins_map.insert(name, builtin);
+            if command.is_keyword() {
+                self.runtime_keywords.insert(builtin);
+            }
+            self.runtime_commands.insert(builtin, id);
+            self.builtin_signatures.insert(builtin, signature);
+            self.command_redirections
+                .insert(builtin, command.pipe_redirection());
+        }
     }
 
     pub fn print(&self) {
@@ -298,8 +343,11 @@ impl Compiler {
     }
 
     pub fn merge_types(&mut self, types: Types) {
-        self.node_types.extend(types.node_types);
-        self.errors.extend(types.errors);
+        // Each pass checks the full AST arena. Appending would break NodeId
+        // indexing after the second pass and leave old inferred types in place.
+        self.node_types.clone_from(&types.node_types);
+        self.errors.extend(types.errors.iter().cloned());
+        self.type_info = Some(types);
     }
 
     pub fn add_file(&mut self, fname: &str, contents: &[u8]) {

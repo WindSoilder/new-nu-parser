@@ -32,11 +32,13 @@ pub struct Params {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StringInterp {
     pub parts: Vec<NodeId>,
+    /// Parts originating from literal lexer chunks, rather than expressions.
+    pub chunks: Vec<NodeId>,
 }
 
 impl StringInterp {
-    pub fn new(parts: Vec<NodeId>) -> Self {
-        Self { parts }
+    pub fn new(parts: Vec<NodeId>, chunks: Vec<NodeId>) -> Self {
+        Self { parts, chunks }
     }
 }
 
@@ -175,6 +177,7 @@ impl Pipeline {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockContext {
+    Parentheses,
     /// This block is a whole block of code not wrapped in curlies (e.g., a file)
     Bare,
     /// This block is wrapped in curlies
@@ -475,7 +478,7 @@ impl Parser {
 
     pub fn parse(mut self) -> Compiler {
         let _span = span!();
-        self.block(BlockContext::Bare);
+        self.compiler.root = Some(self.block(BlockContext::Bare));
 
         self.compiler
     }
@@ -505,7 +508,42 @@ impl Parser {
             let span_start = self.position();
             let redirection = self.tokens.peek_token();
             self.tokens.advance();
-            let expression = self.expression();
+            // Redirection targets are filenames, so bare paths (including dots,
+            // slashes and numeric names) must not become calls or cell paths.
+            let expression = match self.tokens.peek_token() {
+                Token::Dollar
+                | Token::LParen
+                | Token::DoubleQuotedString
+                | Token::SingleQuotedString
+                | Token::RawString
+                | Token::DqStringInterpStart
+                | Token::SqStringInterpStart => self.simple_expression(BarewordContext::String),
+                _ => {
+                    let start = self.tokens.peek_span().start;
+                    let mut end = start;
+                    while self.has_tokens()
+                        && !self.is_newline()
+                        && !self.is_semicolon()
+                        && !self.is_rparen()
+                        && !self.is_rcurly()
+                        && !self.is_rsquare()
+                        && !self.is_pipelike()
+                        && !self.is_redirection()
+                    {
+                        let span = self.tokens.peek_span();
+                        if end > start && span.start > end {
+                            break;
+                        }
+                        end = span.end;
+                        self.tokens.advance();
+                    }
+                    if end == start {
+                        self.error("expected redirection filename")
+                    } else {
+                        self.create_node(AstNode::String, start, end)
+                    }
+                }
+            };
             let span_end = self.position();
             let node = match redirection {
                 Token::OutGreaterThan => AstNode::OutRedirect {
@@ -752,14 +790,27 @@ impl Parser {
 
         let mut expr = match token {
             Token::LCurly => self.record_or_closure(),
+            Token::Caret => self.call(false),
             Token::LParen => {
                 self.tokens.advance();
                 if self.tokens.peek_token() == Token::RParen {
                     self.error("use null instead of ()")
                 } else {
-                    let output = self.expression();
+                    let nodes = self.statement_sequence(BlockContext::Parentheses);
                     self.rparen();
-                    output
+                    if nodes.len() == 1 {
+                        nodes[0]
+                    } else {
+                        self.compiler.blocks.push(Block::new(nodes));
+                        {
+                            let end = self.position();
+                            self.create_node(
+                                AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                                span_start,
+                                end,
+                            )
+                        }
+                    }
                 }
             }
             Token::StrInterpLParen => {
@@ -820,6 +871,28 @@ impl Parser {
                     expr =
                         self.create_node(AstNode::Range { lhs: expr, rhs }, span_start, span_end);
                 }
+            } else if self.tokens.peek_token() == Token::Float
+                && self
+                    .compiler
+                    .get_span_contents_manual(
+                        self.tokens.peek_span().start,
+                        self.tokens.peek_span().end,
+                    )
+                    .starts_with(b".")
+            {
+                // The lexer also recognizes `.0` as a float. Adjacent to a
+                // completed value it denotes a numeric cell-path member.
+                let span = self.tokens.peek_span();
+                self.tokens.advance();
+                let field = self.create_node(AstNode::Int, span.start + 1, span.end);
+                expr = self.create_node(
+                    AstNode::MemberAccess {
+                        target: expr,
+                        field,
+                    },
+                    span_start,
+                    span.end,
+                );
             } else if self.is_dot() {
                 // Member access
                 self.tokens.advance();
@@ -829,7 +902,13 @@ impl Parser {
                     return expr;
                 }
 
-                let name = self.identifier();
+                let name = match self.tokens.peek() {
+                    (Token::Int, span) => self.advance_node(AstNode::Int, span),
+                    (Token::DoubleQuotedString | Token::SingleQuotedString, span) => {
+                        self.advance_node(AstNode::String, span)
+                    }
+                    _ => self.identifier(),
+                };
 
                 let field_or_call = if self.is_lparen() {
                     self.variable()
@@ -839,7 +918,7 @@ impl Parser {
                 let span_end = self.get_span_end(field_or_call);
 
                 match self.compiler.get_node_mut(field_or_call) {
-                    AstNode::Variable | AstNode::Name => {
+                    AstNode::Variable | AstNode::Name | AstNode::String | AstNode::Int => {
                         expr = self.create_node(
                             AstNode::MemberAccess {
                                 target: expr,
@@ -866,13 +945,16 @@ impl Parser {
 
     pub fn string_interp(&mut self, end_token: Token) -> NodeId {
         let mut parts = vec![];
+        let mut chunks = vec![];
         let start = self.position();
         self.tokens.advance();
         while self.has_tokens() {
             let (token, span) = self.tokens.peek();
             match token {
                 Token::StrInterpChunk => {
-                    parts.push(self.create_node(AstNode::String, span.start, span.end));
+                    let chunk = self.create_node(AstNode::String, span.start, span.end);
+                    parts.push(chunk);
+                    chunks.push(chunk);
                     self.tokens.advance();
                 }
                 Token::StrInterpLParen => parts.push(self.expression()),
@@ -888,7 +970,9 @@ impl Parser {
                 }
             }
         }
-        self.compiler.string_interps.push(StringInterp::new(parts));
+        self.compiler
+            .string_interps
+            .push(StringInterp::new(parts, chunks));
         let end = self.position();
         self.create_node(
             AstNode::StringInterp(StringInterpId::new(self.compiler.string_interps.len() - 1)),
@@ -960,6 +1044,8 @@ impl Parser {
             && !self.is_rcurly()
             && !self.is_rsquare()
             && !self.is_rparen()
+            && !self.is_pipelike()
+            && !self.is_redirection()
         {
             parts.push(self.argument());
         }
@@ -985,6 +1071,50 @@ impl Parser {
             Token::DotDotDot => self.spread(),
             Token::DashDash => self.flag_long(),
             Token::Dash => self.short_flag(),
+            // A bare filename or glob is one string argument, even when the
+            // lexer splits its punctuation into separate tokens.
+            Token::Bareword
+            | Token::ForwardSlash
+            | Token::Dot
+            | Token::DotDot
+            | Token::Asterisk
+            | Token::QuestionMark => {
+                let start = self.tokens.peek_span().start;
+                let mut end = self.tokens.peek_span().end;
+                let mut lookahead = self.tokens.clone();
+                lookahead.advance();
+                while lookahead.peek_token() != Token::Eof
+                    && lookahead.peek_span().start == end
+                    && !matches!(
+                        lookahead.peek_token(),
+                        Token::Newline
+                            | Token::Semicolon
+                            | Token::RParen
+                            | Token::RCurly
+                            | Token::RSquare
+                            | Token::Pipe
+                            | Token::LParen
+                            | Token::LCurly
+                            | Token::LSquare
+                            | Token::OutGreaterThan
+                            | Token::OutGreaterGreaterThan
+                            | Token::ErrGreaterThan
+                            | Token::ErrGreaterGreaterThan
+                            | Token::OutErrGreaterThan
+                            | Token::OutErrGreaterGreaterThan
+                    )
+                {
+                    end = lookahead.peek_span().end;
+                    lookahead.advance();
+                }
+                if end == self.tokens.peek_span().end && self.tokens.peek_token() == Token::Bareword
+                {
+                    self.simple_expression(BarewordContext::String)
+                } else {
+                    self.tokens = lookahead;
+                    self.create_node(AstNode::String, start, end)
+                }
+            }
             _ => self.simple_expression(BarewordContext::String),
         }
     }
@@ -1060,6 +1190,8 @@ impl Parser {
                 }
                 self.tokens.advance();
                 is_table = true;
+            } else if self.is_dotdotdot() {
+                items.push(self.spread());
             } else if self.is_simple_expression() {
                 items.push(self.simple_expression(BarewordContext::String));
             } else {
@@ -1123,6 +1255,22 @@ impl Parser {
 
         self.lcurly();
         self.skip_newlines();
+
+        // The lexer groups an empty parameter list into one || token.
+        if self.tokens.peek_token() == Token::PipePipe {
+            self.tokens.advance();
+            let block = self.block(BlockContext::Closure);
+            self.rcurly();
+            let end = self.position();
+            return self.create_node(
+                AstNode::Closure {
+                    params: None,
+                    block,
+                },
+                span_start,
+                end,
+            );
+        }
 
         // Explicit closure case
         if self.is_pipe() {
@@ -1318,6 +1466,14 @@ impl Parser {
                 self.tokens.advance();
 
                 let pattern_result = self.simple_expression(BarewordContext::String);
+                // Braces in an arm execute inline; outside match they denote a closure.
+                if let AstNode::Closure {
+                    params: None,
+                    block,
+                } = *self.compiler.get_node(pattern_result)
+                {
+                    self.compiler.ast_nodes[pattern_result.get()] = *self.compiler.get_node(block);
+                }
 
                 if self.is_comma() {
                     self.tokens.advance();
@@ -1471,31 +1627,36 @@ impl Parser {
                 let is_rest_param = self.is_dotdotdot();
                 let mut is_pos_param_optional = false;
 
-                let (name, short_name) =
-                    if is_rest_param && matches!(params_context, ParamsContext::Squares) {
-                        // reset parameter
+                let (name, short_name) = if is_rest_param
+                    && matches!(params_context, ParamsContext::Squares)
+                {
+                    // reset parameter
+                    self.tokens.advance();
+                    (self.identifier(), None)
+                } else if is_flag_param && matches!(params_context, ParamsContext::Squares) {
+                    // flag_parameter.
+                    let start = self.position();
+                    self.tokens.advance();
+                    let flag = self.flag_name();
+                    let result =
+                        self.create_node(AstNode::FlagLong(flag), start, self.get_span_end(flag));
+                    if self.is_lparen() {
                         self.tokens.advance();
-                        (self.identifier(), None)
-                    } else if is_flag_param && matches!(params_context, ParamsContext::Squares) {
-                        // flag_parameter.
-                        let result = self.flag_long();
-                        if self.is_lparen() {
-                            self.tokens.advance();
-                            let short = self.short_flag();
-                            self.rparen();
-                            (result, Some(short))
-                        } else {
-                            (result, None)
-                        }
+                        let short = self.short_flag();
+                        self.rparen();
+                        (result, Some(short))
                     } else {
-                        // positional parameter
-                        let result = (self.identifier(), None);
-                        if self.is_question_mark() {
-                            self.tokens.advance();
-                            is_pos_param_optional = true;
-                        }
-                        result
-                    };
+                        (result, None)
+                    }
+                } else {
+                    // positional parameter
+                    let result = (self.identifier(), None);
+                    if self.is_question_mark() {
+                        self.tokens.advance();
+                        is_pos_param_optional = true;
+                    }
+                    result
+                };
 
                 let (ty, custom_completion) = if self.is_colon() {
                     is_switch_flag = false;
@@ -1518,6 +1679,7 @@ impl Parser {
                 let default_val = if self.is_equals() {
                     // We have a default value.
                     self.equals();
+                    is_switch_flag = false;
                     Some(self.simple_expression(BarewordContext::String))
                 } else {
                     None
@@ -1988,7 +2150,9 @@ impl Parser {
             self.lcurly();
         }
         while self.has_tokens() {
-            if self.is_rcurly() && context == BlockContext::Curlies {
+            if self.is_rparen() && context == BlockContext::Parentheses {
+                break;
+            } else if self.is_rcurly() && context == BlockContext::Curlies {
                 self.rcurly();
                 break;
             } else if self.is_rcurly() && context == BlockContext::Closure {
@@ -2429,6 +2593,7 @@ impl Parser {
             || self.is_keyword(b"false")
             || self.is_keyword(b"null")
             || self.is_name()
+            || self.is_caret()
     }
 
     pub fn error_on_node(&mut self, message: impl Into<String>, node_id: NodeId) {

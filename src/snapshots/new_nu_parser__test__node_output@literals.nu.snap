@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/literals.nu
 ---
@@ -19,11 +20,25 @@ input_file: tests/literals.nu
 2: int
 3: string
 4: string
-5: list<any>
-6: list<any>
+5: list<oneof<bool, int, nothing, string>>
+6: list<oneof<bool, int, nothing, string>>
 ==== IR ====
-register_count: 0
+register_count: 6
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 5): node List(ListId(0)) not suported yet
-
+0: LoadLiteral { dst: RegId(0), lit: List { capacity: 5 } }
+1: LoadLiteral { dst: RegId(1), lit: Bool(true) }
+2: Collect { src_dst: RegId(1) }
+3: ListPush { src_dst: RegId(0), item: RegId(1) }
+4: LoadLiteral { dst: RegId(2), lit: Nothing }
+5: Collect { src_dst: RegId(2) }
+6: ListPush { src_dst: RegId(0), item: RegId(2) }
+7: LoadLiteral { dst: RegId(3), lit: Int(1) }
+8: Collect { src_dst: RegId(3) }
+9: ListPush { src_dst: RegId(0), item: RegId(3) }
+10: LoadLiteral { dst: RegId(4), lit: String(DataSlice { start: 0, len: 3 }) }
+11: Collect { src_dst: RegId(4) }
+12: ListPush { src_dst: RegId(0), item: RegId(4) }
+13: LoadLiteral { dst: RegId(5), lit: String(DataSlice { start: 3, len: 3 }) }
+14: Collect { src_dst: RegId(5) }
+15: ListPush { src_dst: RegId(0), item: RegId(5) }
+16: Return { src: RegId(0) }

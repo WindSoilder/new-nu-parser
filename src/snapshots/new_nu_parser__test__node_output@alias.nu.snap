@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/alias.nu
 ---
@@ -21,11 +22,20 @@ input_file: tests/alias.nu
 2: unknown
 3: ()
 4: unknown
-5: string
+5: unknown
 6: stream<binary>
 7: stream<binary>
 ==== IR ====
-register_count: 0
+register_count: 2
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 3): node Alias { new_name: NodeId(0), old_name: NodeId(2) } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Empty }
+1: Drain { src: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 3 }) }
+3: Collect { src_dst: RegId(1) }
+4: GlobFrom { src_dst: RegId(1), no_expand: false }
+5: PushPositional { src: RegId(1) }
+6: RedirectOut { mode: Caller }
+7: RedirectErr { mode: Caller }
+8: LoadLiteral { dst: RegId(0), lit: Empty }
+9: Call { decl_id: DeclId(142), src_dst: RegId(0) }
+10: Return { src: RegId(0) }

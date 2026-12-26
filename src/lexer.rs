@@ -234,10 +234,34 @@ fn lex_internal(
     span_offset: usize,
     tokens: &mut Tokens,
 ) -> Result<(), Spanned<LexError>> {
-    let lexer = Token::lexer(contents).spanned();
+    let mut lexer = Token::lexer(contents);
 
-    for (res, span) in lexer {
+    while let Some(res) = lexer.next() {
+        let span = lexer.span();
         let new_span = Span::new(span.start + span_offset, span.end + span_offset);
+        // Keep trailing-dot floats (`2.`), but disambiguate the first
+        // dot of `1..3` before the float rule can swallow it.
+        if matches!(res, Ok(Token::Float))
+            && contents[span.clone()].ends_with(b".")
+            && lexer.remainder().starts_with(b".")
+        {
+            tokens.push(Token::Int, Span::new(new_span.start, new_span.end - 1));
+            let extra = if lexer.remainder().starts_with(b"..") {
+                2
+            } else {
+                1
+            };
+            tokens.push(
+                if extra == 2 {
+                    Token::DotDotDot
+                } else {
+                    Token::DotDot
+                },
+                Span::new(new_span.end - 1, new_span.end + extra),
+            );
+            lexer.bump(extra);
+            continue;
+        }
         match res {
             Ok(Token::DqStrInterp) => lex_internal_dq_string_interp(
                 &contents[span.start..span.end],
@@ -310,13 +334,13 @@ fn match_rawstring(remainder: &[u8], lexer: &mut Lexer<Token>) -> Result<(), Lex
 #[logos(skip r"[ \t]+")]
 #[logos(utf8 = false, error = LexError)]
 pub enum Token {
-    #[regex("(0[xob])?[0-9][0-9_]*", priority = 10)]
+    #[regex("0x[0-9a-fA-F][0-9a-fA-F_]*|(0[ob])?[0-9][0-9_]*", priority = 10)]
     Int,
     #[regex(r"([0-9][0-9_]*)*\.([0-9][0-9_]*)*([eE][+-]?[0-9_]+)?")]
     Float,
     #[regex("\n|\r\n|\x0C")]
     Newline,
-    #[regex(r#""([^"\\]|\\["\\bnfrt])*""#)]
+    #[regex(r#""([^"\\]|\\.)*""#)]
     DoubleQuotedString,
     #[regex(r#"'[^']*'"#)]
     SingleQuotedString,

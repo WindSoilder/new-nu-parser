@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/def.nu
 ---
@@ -196,7 +197,7 @@ input_file: tests/def.nu
 26: record<a: any, b: int>
 27: record<a: any, b: int>
 28: forbidden
-29: unknown
+29: any
 30: int
 31: list<list<int>>
 32: record<a: any, b: int>
@@ -208,13 +209,13 @@ input_file: tests/def.nu
 38: unknown
 39: unknown
 40: int
-41: unknown
+41: int
 42: int
 43: unknown
 44: unknown
 45: unknown
 46: unknown
-47: any
+47: bool
 48: unknown
 49: any
 50: unknown
@@ -223,8 +224,8 @@ input_file: tests/def.nu
 53: int
 54: forbidden
 55: int
-56: unknown
-57: unknown
+56: bool
+57: any
 58: int
 59: list<any>
 60: list<any>
@@ -279,9 +280,9 @@ input_file: tests/def.nu
 109: any
 110: forbidden
 111: int
-112: unknown
-113: list<any>
-114: list<any>
+112: list<any>
+113: list<oneof<int, list<any>>>
+114: list<oneof<int, list<any>>>
 115: ()
 116: unknown
 117: unknown
@@ -314,7 +315,19 @@ input_file: tests/def.nu
 144: ()
 145: ()
 ==== IR ====
-register_count: 0
+register_count: 1
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 35): node Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(28), in_out_types: None, block: NodeId(34), env: false, wrapped: false } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Empty }
+1: Drain { src: RegId(0) }
+2: LoadLiteral { dst: RegId(0), lit: Empty }
+3: Drain { src: RegId(0) }
+4: LoadLiteral { dst: RegId(0), lit: Empty }
+5: Drain { src: RegId(0) }
+6: LoadLiteral { dst: RegId(0), lit: Empty }
+7: Drain { src: RegId(0) }
+8: LoadLiteral { dst: RegId(0), lit: Empty }
+9: Drain { src: RegId(0) }
+10: LoadLiteral { dst: RegId(0), lit: Empty }
+11: Drain { src: RegId(0) }
+12: LoadLiteral { dst: RegId(0), lit: Empty }
+13: Return { src: RegId(0) }

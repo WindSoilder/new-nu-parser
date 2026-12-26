@@ -1,0 +1,195 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_unions.nu
+---
+==== COMPILER ====
+0: Variable (34 to 47) "int_or_string"
+1: Name (49 to 54) "oneof"
+2: Name (55 to 58) "int"
+3: Type { name: NodeId(2), args: None, optional: false } (55 to 58)
+4: Name (60 to 66) "string"
+5: Type { name: NodeId(4), args: None, optional: false } (60 to 66)
+6: TypeArgs(TypeArgsId(0)) (54 to 67) - sub_nodes: 3,5
+7: Type { name: NodeId(1), args: Some(NodeId(6)), optional: false } (49 to 54)
+8: Int (70 to 72) "42"
+9: PipeElement { expr: NodeId(8), redirection: None } (70 to 72)
+10: Let { variable_name: NodeId(0), ty: Some(NodeId(7)), initializer: NodeId(9), is_mutable: false } (30 to 72)
+11: Variable (77 to 98) "another_int_or_string"
+12: Name (100 to 105) "oneof"
+13: Name (106 to 109) "int"
+14: Type { name: NodeId(13), args: None, optional: false } (106 to 109)
+15: Name (111 to 117) "string"
+16: Type { name: NodeId(15), args: None, optional: false } (111 to 117)
+17: TypeArgs(TypeArgsId(1)) (105 to 118) - sub_nodes: 14,16
+18: Type { name: NodeId(12), args: Some(NodeId(17)), optional: false } (100 to 105)
+19: String (121 to 132) ""forty-two""
+20: PipeElement { expr: NodeId(19), redirection: None } (121 to 132)
+21: Let { variable_name: NodeId(11), ty: Some(NodeId(18)), initializer: NodeId(20), is_mutable: false } (73 to 132)
+22: Variable (137 to 151) "int_or_nothing"
+23: Name (153 to 158) "oneof"
+24: Name (159 to 162) "int"
+25: Type { name: NodeId(24), args: None, optional: false } (159 to 162)
+26: Name (164 to 171) "nothing"
+27: Type { name: NodeId(26), args: None, optional: false } (164 to 171)
+28: TypeArgs(TypeArgsId(2)) (158 to 172) - sub_nodes: 25,27
+29: Type { name: NodeId(23), args: Some(NodeId(28)), optional: false } (153 to 158)
+30: Null (175 to 179)
+31: PipeElement { expr: NodeId(30), redirection: None } (175 to 179)
+32: Let { variable_name: NodeId(22), ty: Some(NodeId(29)), initializer: NodeId(31), is_mutable: false } (133 to 179)
+33: Variable (231 to 239) "just_int"
+34: Name (241 to 246) "oneof"
+35: Name (247 to 250) "int"
+36: Type { name: NodeId(35), args: None, optional: false } (247 to 250)
+37: TypeArgs(TypeArgsId(3)) (246 to 251) - sub_nodes: 36
+38: Type { name: NodeId(34), args: Some(NodeId(37)), optional: false } (241 to 246)
+39: Int (254 to 256) "42"
+40: PipeElement { expr: NodeId(39), redirection: None } (254 to 256)
+41: Let { variable_name: NodeId(33), ty: Some(NodeId(38)), initializer: NodeId(40), is_mutable: false } (227 to 256)
+42: Variable (312 to 328) "number_or_string"
+43: Name (330 to 335) "oneof"
+44: Name (336 to 342) "number"
+45: Type { name: NodeId(44), args: None, optional: false } (336 to 342)
+46: Name (344 to 350) "string"
+47: Type { name: NodeId(46), args: None, optional: false } (344 to 350)
+48: TypeArgs(TypeArgsId(4)) (335 to 351) - sub_nodes: 45,47
+49: Type { name: NodeId(43), args: Some(NodeId(48)), optional: false } (330 to 335)
+50: Float (354 to 357) "2.5"
+51: PipeElement { expr: NodeId(50), redirection: None } (354 to 357)
+52: Let { variable_name: NodeId(42), ty: Some(NodeId(49)), initializer: NodeId(51), is_mutable: false } (308 to 357)
+53: Variable (407 to 421) "dynamic_scalar"
+54: Name (423 to 426) "any"
+55: Type { name: NodeId(54), args: None, optional: false } (423 to 426)
+56: True (429 to 433)
+57: PipeElement { expr: NodeId(56), redirection: None } (429 to 433)
+58: Let { variable_name: NodeId(53), ty: Some(NodeId(55)), initializer: NodeId(57), is_mutable: false } (403 to 433)
+59: Variable (438 to 452) "dynamic_record"
+60: Name (454 to 457) "any"
+61: Type { name: NodeId(60), args: None, optional: false } (454 to 457)
+62: String (461 to 465) "name"
+63: String (467 to 471) ""Nu""
+64: String (473 to 480) "version"
+65: Int (482 to 483) "1"
+66: Record(RecordId(0)) (460 to 484) - sub_nodes: pairs: 62: 63,64: 65
+67: PipeElement { expr: NodeId(66), redirection: None } (460 to 484)
+68: Let { variable_name: NodeId(59), ty: Some(NodeId(61)), initializer: NodeId(67), is_mutable: false } (434 to 484)
+69: Variable (515 to 529) "inferred_union"
+70: True (535 to 539)
+71: Int (542 to 543) "1"
+72: Block(BlockId(0)) (540 to 546) - sub_nodes: 71
+73: String (553 to 558) ""one""
+74: Block(BlockId(1)) (551 to 560) - sub_nodes: 73
+75: If { condition: NodeId(70), then_block: NodeId(72), else_block: Some(NodeId(74)) } (532 to 560)
+76: PipeElement { expr: NodeId(75), redirection: None } (532 to 560)
+77: Let { variable_name: NodeId(69), ty: None, initializer: NodeId(76), is_mutable: false } (511 to 560)
+78: Variable (614 to 627) "invalid_union"
+79: Name (629 to 634) "oneof"
+80: Name (635 to 638) "int"
+81: Type { name: NodeId(80), args: None, optional: false } (635 to 638)
+82: Name (640 to 646) "string"
+83: Type { name: NodeId(82), args: None, optional: false } (640 to 646)
+84: TypeArgs(TypeArgsId(5)) (634 to 647) - sub_nodes: 81,83
+85: Type { name: NodeId(79), args: Some(NodeId(84)), optional: false } (629 to 634)
+86: False (650 to 655)
+87: PipeElement { expr: NodeId(86), redirection: None } (650 to 655)
+88: Let { variable_name: NodeId(78), ty: Some(NodeId(85)), initializer: NodeId(87), is_mutable: false } (610 to 655)
+89: Block(BlockId(2)) (0 to 656) - sub_nodes: 10,21,...,77,88
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(89)
+  variables: [ another_int_or_string: NodeId(11), dynamic_record: NodeId(59), dynamic_scalar: NodeId(53), inferred_union: NodeId(69), int_or_nothing: NodeId(22), int_or_string: NodeId(0), invalid_union: NodeId(78), just_int: NodeId(33), number_or_string: NodeId(42) ]
+1: Frame Scope, node_id: NodeId(72) (empty)
+2: Frame Scope, node_id: NodeId(74) (empty)
+==== TYPES ====
+0: oneof<int, string>
+1: unknown
+2: unknown
+3: int
+4: unknown
+5: string
+6: forbidden
+7: oneof<int, string>
+8: int
+9: int
+10: ()
+11: oneof<int, string>
+12: unknown
+13: unknown
+14: int
+15: unknown
+16: string
+17: forbidden
+18: oneof<int, string>
+19: string
+20: string
+21: ()
+22: oneof<int, nothing>
+23: unknown
+24: unknown
+25: int
+26: unknown
+27: nothing
+28: forbidden
+29: oneof<int, nothing>
+30: nothing
+31: nothing
+32: ()
+33: int
+34: unknown
+35: unknown
+36: int
+37: forbidden
+38: int
+39: int
+40: int
+41: ()
+42: oneof<number, string>
+43: unknown
+44: unknown
+45: number
+46: unknown
+47: string
+48: forbidden
+49: oneof<number, string>
+50: float
+51: float
+52: ()
+53: any
+54: unknown
+55: any
+56: bool
+57: bool
+58: ()
+59: any
+60: unknown
+61: any
+62: unknown
+63: string
+64: unknown
+65: int
+66: record<name: string, version: int>
+67: record<name: string, version: int>
+68: ()
+69: oneof<int, string>
+70: bool
+71: int
+72: int
+73: string
+74: string
+75: oneof<int, string>
+76: oneof<int, string>
+77: ()
+78: oneof<int, string>
+79: unknown
+80: unknown
+81: int
+82: unknown
+83: string
+84: forbidden
+85: oneof<int, string>
+86: bool
+87: bool
+88: ()
+89: ()
+==== TYPE ERRORS ====
+Error (NodeId 86): Expected oneof<int, string>, got bool

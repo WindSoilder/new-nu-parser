@@ -3,26 +3,38 @@ use new_nu_parser::errors::SourceError;
 use std::process::exit;
 
 use new_nu_parser::compiler::{Compiler, Spanned};
-use new_nu_parser::ir_generator::IrGenerator;
 use new_nu_parser::lexer::{LexError, lex};
 use new_nu_parser::parser::Parser;
 use new_nu_parser::resolver::Resolver;
+use new_nu_parser::runtime;
 use new_nu_parser::typechecker::Typechecker;
+use nu_protocol::{
+    PipelineData, Value,
+    engine::{Stack, StateWorkingSet},
+    report_shell_error,
+};
 
 fn main() {
-    let mut compiler = Compiler::new();
     let mut do_print = true;
+    let mut do_run = false;
 
     for arg in std::env::args().skip(1) {
         if arg == "--no-print" {
             do_print = false;
+        } else if arg == "--run" {
+            do_run = true;
         }
     }
+    do_print &= !do_run;
 
     for fname in std::env::args().skip(1) {
-        if fname == "--no-print" {
+        if fname == "--no-print" || fname == "--run" {
             continue;
         }
+        // Files are independent compilations; local arenas and name resolutions
+        // must not be appended to the previous file's already-resolved IDs.
+        let mut engine = runtime::default_context();
+        let mut compiler = Compiler::with_engine(&engine);
 
         let contents = std::fs::read(&fname);
 
@@ -98,13 +110,65 @@ fn main() {
             exit(1);
         }
 
-        let mut ir_generator = IrGenerator::new(&compiler);
-        ir_generator.generate();
-        if do_print {
-            ir_generator.print();
-        }
-
         compiler.merge_types(typechecker.to_types());
+
+        if !do_run && let Some(root) = compiler.root {
+            let mut working_set = StateWorkingSet::new(&engine);
+            match runtime::compile(&compiler, root, &mut working_set) {
+                Ok(block_id) if do_print => {
+                    println!("{:#?}", working_set.get_block(block_id).ir_block)
+                }
+                Ok(_) => (),
+                Err(errors) => {
+                    let contents_str = String::from_utf8_lossy(&contents);
+                    report_compile_errors(&fname, "codegen", &contents_str, &errors, &compiler);
+                    exit(1);
+                }
+            }
+        }
+        if do_run {
+            let Some(root) = compiler.root else {
+                continue;
+            };
+            let mut stack = Stack::new();
+            let mut working_set = StateWorkingSet::new(&engine);
+            let block_id = match runtime::compile(&compiler, root, &mut working_set) {
+                Ok(id) => id,
+                Err(errors) => {
+                    let contents_str = String::from_utf8_lossy(&contents);
+                    report_compile_errors(&fname, "codegen", &contents_str, &errors, &compiler);
+                    exit(1);
+                }
+            };
+            if do_print {
+                println!("{:#?}", working_set.get_block(block_id).ir_block);
+            }
+            if let Err(error) = engine.merge_delta(working_set.render()) {
+                report_shell_error(Some(&stack), &engine, &error);
+                exit(1);
+            }
+            match runtime::evaluate_block(&engine, &mut stack, block_id, PipelineData::empty()) {
+                Ok(result) => {
+                    let printed = match result.body {
+                        PipelineData::Value(Value::Nothing { .. }, _) => Ok(()),
+                        body => body.print_raw(&engine, false, false),
+                    };
+                    if let Err(error) = printed {
+                        report_shell_error(Some(&stack), &engine, &error);
+                        exit(1);
+                    }
+                    if let Err(error) = nu_protocol::process::check_exit_status_future(result.exit)
+                    {
+                        report_shell_error(Some(&stack), &engine, &error);
+                        exit(1);
+                    }
+                }
+                Err(error) => {
+                    report_shell_error(Some(&stack), &engine, &error);
+                    exit(1);
+                }
+            }
+        }
     }
 }
 

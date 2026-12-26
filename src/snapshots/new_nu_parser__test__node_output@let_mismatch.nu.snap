@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/let_mismatch.nu
 ---
@@ -104,8 +105,3 @@ input_file: tests/let_mismatch.nu
 Error (NodeId 15): Expected string, got int
 Error (NodeId 27): Expected int, got string
 Error (NodeId 42): Expected record<a: int>, got record<a: string>
-==== IR ====
-register_count: 0
-file_count: 0
-==== IR ERRORS ====
-Error (NodeId 5): node Let { variable_name: NodeId(0), ty: Some(NodeId(2)), initializer: NodeId(4), is_mutable: false } not suported yet

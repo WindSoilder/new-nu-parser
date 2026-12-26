@@ -11,6 +11,10 @@ env:
   NU_LOG_LEVEL: DEBUG
   CLIPPY_OPTIONS: "-D warnings -D clippy::unwrap_used"
 
+defaults:
+  run:
+    working-directory: new-nu-parser
+
 jobs:
   fmt-clippy:
     strategy:
@@ -29,6 +33,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: new-nu-parser
+
+      - uses: actions/checkout@v4
+        with:
+          repository: WindSoilder/nushell
+          ref: d78bff30fbadeeedc94fe75e273813e85cebec0c
+          path: nushell
 
       - name: Setup Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1.5.0
@@ -59,6 +71,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: new-nu-parser
+
+      - uses: actions/checkout@v4
+        with:
+          repository: WindSoilder/nushell
+          ref: d78bff30fbadeeedc94fe75e273813e85cebec0c
+          path: nushell
 
       - name: Setup Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1.5.0

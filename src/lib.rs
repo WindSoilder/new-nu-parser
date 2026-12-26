@@ -8,6 +8,7 @@ pub mod lexer;
 pub mod parser;
 pub mod protocol;
 pub mod resolver;
+pub mod runtime;
 #[cfg(test)]
 mod test;
 pub mod typechecker;

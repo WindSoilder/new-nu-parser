@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/extern.nu
 ---
@@ -13,20 +14,21 @@ input_file: tests/extern.nu
 6: Extern { name: NodeId(0), params: NodeId(5) } (0 to 26)
 7: Block(BlockId(0)) (0 to 27) - sub_nodes: 6
 ==== SCOPE ====
-0: Frame Scope, node_id: NodeId(7) (empty)
+0: Frame Scope, node_id: NodeId(7)
+      decls: [ echo: NodeId(0) ]
+1: Frame Scope, node_id: NodeId(6)
+  variables: [ text: NodeId(1) ]
 ==== TYPES ====
 0: unknown
 1: unknown
 2: unknown
-3: unknown
-4: unknown
-5: unknown
-6: unknown
-7: unknown
-==== TYPE ERRORS ====
-Error (NodeId 6): Expected statement to typecheck, got 'Extern { name: NodeId(0), params: NodeId(5) }'
+3: string
+4: string
+5: forbidden
+6: ()
+7: ()
 ==== IR ====
-register_count: 0
+register_count: 1
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 6): node Extern { name: NodeId(0), params: NodeId(5) } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Empty }
+1: Return { src: RegId(0) }

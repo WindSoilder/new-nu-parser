@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/calls.nu
 ---
@@ -72,8 +73,8 @@ input_file: tests/calls.nu
 22: string
 23: string
 24: int
-25: list<any>
-26: list<any>
+25: list<oneof<int, string>>
+26: list<oneof<int, string>>
 27: ()
 28: unknown
 29: string
@@ -82,10 +83,51 @@ input_file: tests/calls.nu
 32: string
 33: string
 34: int
-35: list<any>
-36: list<any>
+35: list<oneof<int, string>>
+36: list<oneof<int, string>>
 ==== IR ====
-register_count: 0
+register_count: 10
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 7): node Call(CallId(0)) not suported yet
+0: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 4 }) }
+1: Collect { src_dst: RegId(1) }
+2: GlobFrom { src_dst: RegId(1), no_expand: false }
+3: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 4, len: 3 }) }
+4: Collect { src_dst: RegId(2) }
+5: GlobFrom { src_dst: RegId(2), no_expand: false }
+6: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 7, len: 3 }) }
+7: Collect { src_dst: RegId(3) }
+8: GlobFrom { src_dst: RegId(3), no_expand: true }
+9: LoadLiteral { dst: RegId(4), lit: Int(1) }
+10: Collect { src_dst: RegId(4) }
+11: LoadLiteral { dst: RegId(5), lit: Int(2) }
+12: Collect { src_dst: RegId(5) }
+13: BinaryOp { lhs_dst: RegId(4), op: Math(Add), rhs: RegId(5) }
+14: Collect { src_dst: RegId(4) }
+15: PushPositional { src: RegId(1) }
+16: PushPositional { src: RegId(2) }
+17: PushPositional { src: RegId(3) }
+18: PushPositional { src: RegId(4) }
+19: RedirectOut { mode: Caller }
+20: RedirectErr { mode: Caller }
+21: Call { decl_id: DeclId(142), src_dst: RegId(0) }
+22: Drain { src: RegId(0) }
+23: LoadLiteral { dst: RegId(0), lit: Empty }
+24: Drain { src: RegId(0) }
+25: LoadLiteral { dst: RegId(6), lit: String(DataSlice { start: 10, len: 3 }) }
+26: Collect { src_dst: RegId(6) }
+27: LoadLiteral { dst: RegId(7), lit: String(DataSlice { start: 13, len: 2 }) }
+28: Collect { src_dst: RegId(7) }
+29: LoadLiteral { dst: RegId(8), lit: String(DataSlice { start: 15, len: 1 }) }
+30: Collect { src_dst: RegId(8) }
+31: BinaryOp { lhs_dst: RegId(7), op: Math(Add), rhs: RegId(8) }
+32: Collect { src_dst: RegId(7) }
+33: LoadLiteral { dst: RegId(9), lit: Int(3) }
+34: Collect { src_dst: RegId(9) }
+35: PushPositional { src: RegId(6) }
+36: PushPositional { src: RegId(7) }
+37: PushPositional { src: RegId(9) }
+38: RedirectOut { mode: Caller }
+39: RedirectErr { mode: Caller }
+40: LoadLiteral { dst: RegId(0), lit: Empty }
+41: Call { decl_id: DeclId(444), src_dst: RegId(0) }
+42: Return { src: RegId(0) }

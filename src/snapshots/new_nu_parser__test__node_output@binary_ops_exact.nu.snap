@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/binary_ops_exact.nu
 ---
@@ -74,10 +75,60 @@ input_file: tests/binary_ops_exact.nu
 31: bool
 32: bool
 ==== IR ====
-register_count: 2
+register_count: 12
 file_count: 0
 0: LoadLiteral { dst: RegId(0), lit: Int(1) }
-1: LoadLiteral { dst: RegId(1), lit: Int(1) }
-==== IR ERRORS ====
-Error (NodeId 1): unrecognized operator Equal
-
+1: Collect { src_dst: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: Int(1) }
+3: Collect { src_dst: RegId(1) }
+4: BinaryOp { lhs_dst: RegId(0), op: Comparison(Equal), rhs: RegId(1) }
+5: Drain { src: RegId(0) }
+6: LoadLiteral { dst: RegId(0), lit: List { capacity: 1 } }
+7: LoadLiteral { dst: RegId(2), lit: Bool(true) }
+8: Collect { src_dst: RegId(2) }
+9: ListPush { src_dst: RegId(0), item: RegId(2) }
+10: Collect { src_dst: RegId(0) }
+11: LoadLiteral { dst: RegId(3), lit: List { capacity: 1 } }
+12: LoadLiteral { dst: RegId(4), lit: Bool(false) }
+13: Collect { src_dst: RegId(4) }
+14: ListPush { src_dst: RegId(3), item: RegId(4) }
+15: Collect { src_dst: RegId(3) }
+16: BinaryOp { lhs_dst: RegId(0), op: Math(Concatenate), rhs: RegId(3) }
+17: Drain { src: RegId(0) }
+18: LoadLiteral { dst: RegId(0), lit: Int(1) }
+19: Collect { src_dst: RegId(0) }
+20: LoadLiteral { dst: RegId(5), lit: Int(1) }
+21: Collect { src_dst: RegId(5) }
+22: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(5) }
+23: Drain { src: RegId(0) }
+24: LoadLiteral { dst: RegId(0), lit: Float(1.0) }
+25: Collect { src_dst: RegId(0) }
+26: LoadLiteral { dst: RegId(6), lit: Float(1.0) }
+27: Collect { src_dst: RegId(6) }
+28: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(6) }
+29: Drain { src: RegId(0) }
+30: LoadLiteral { dst: RegId(0), lit: Bool(true) }
+31: Collect { src_dst: RegId(0) }
+32: Match { pattern: Value(Bool(false)), src: RegId(0), index: 36 }
+33: LoadLiteral { dst: RegId(7), lit: Bool(false) }
+34: Collect { src_dst: RegId(7) }
+35: BinaryOp { lhs_dst: RegId(0), op: Boolean(And), rhs: RegId(7) }
+36: Drain { src: RegId(0) }
+37: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 0, len: 3 }) }
+38: Collect { src_dst: RegId(0) }
+39: LoadLiteral { dst: RegId(8), lit: String(DataSlice { start: 3, len: 3 }) }
+40: Collect { src_dst: RegId(8) }
+41: BinaryOp { lhs_dst: RegId(0), op: Comparison(RegexMatch), rhs: RegId(8) }
+42: Drain { src: RegId(0) }
+43: LoadLiteral { dst: RegId(0), lit: Int(1) }
+44: Collect { src_dst: RegId(0) }
+45: LoadLiteral { dst: RegId(9), lit: List { capacity: 2 } }
+46: LoadLiteral { dst: RegId(10), lit: Int(1) }
+47: Collect { src_dst: RegId(10) }
+48: ListPush { src_dst: RegId(9), item: RegId(10) }
+49: LoadLiteral { dst: RegId(11), lit: Int(2) }
+50: Collect { src_dst: RegId(11) }
+51: ListPush { src_dst: RegId(9), item: RegId(11) }
+52: Collect { src_dst: RegId(9) }
+53: BinaryOp { lhs_dst: RegId(0), op: Comparison(In), rhs: RegId(9) }
+54: Return { src: RegId(0) }

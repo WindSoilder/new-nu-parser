@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/infer_plus.nu
 ---
@@ -75,9 +76,5 @@ input_file: tests/infer_plus.nu
 29: string
 30: string
 ==== TYPE ERRORS ====
+Error (NodeId 14): Block output type `()` does not match any of the declared output types: `T`
 Error (NodeId 28): Expected string, got int
-==== IR ====
-register_count: 0
-file_count: 0
-==== IR ERRORS ====
-Error (NodeId 15): node Def { attributes: None, name: NodeId(0), type_params: Some(NodeId(2)), params: NodeId(7), in_out_types: Some(NodeId(13)), block: NodeId(14), env: false, wrapped: false } not suported yet

@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/record.nu
 ---
@@ -20,8 +21,17 @@ input_file: tests/record.nu
 4: record<a: int, b: int>
 5: record<a: int, b: int>
 ==== IR ====
-register_count: 0
+register_count: 5
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 4): node Record(RecordId(0)) not suported yet
-
+0: LoadLiteral { dst: RegId(0), lit: Record { capacity: 2 } }
+1: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 1 }) }
+2: Collect { src_dst: RegId(1) }
+3: LoadLiteral { dst: RegId(2), lit: Int(1) }
+4: Collect { src_dst: RegId(2) }
+5: RecordInsert { src_dst: RegId(0), key: RegId(1), val: RegId(2) }
+6: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 1, len: 1 }) }
+7: Collect { src_dst: RegId(3) }
+8: LoadLiteral { dst: RegId(4), lit: Int(2) }
+9: Collect { src_dst: RegId(4) }
+10: RecordInsert { src_dst: RegId(0), key: RegId(3), val: RegId(4) }
+11: Return { src: RegId(0) }

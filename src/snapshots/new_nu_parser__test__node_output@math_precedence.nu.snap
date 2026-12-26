@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/math_precedence.nu
 ---
@@ -33,10 +34,16 @@ input_file: tests/math_precedence.nu
 register_count: 4
 file_count: 0
 0: LoadLiteral { dst: RegId(0), lit: Int(1) }
-1: LoadLiteral { dst: RegId(1), lit: Int(2) }
-2: LoadLiteral { dst: RegId(2), lit: Int(3) }
-3: BinaryOp { lhs_dst: RegId(1), op: Math(Multiply), rhs: RegId(2) }
-4: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(1) }
-5: LoadLiteral { dst: RegId(3), lit: Int(4) }
-6: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(3) }
-7: Return { src: RegId(0) }
+1: Collect { src_dst: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: Int(2) }
+3: Collect { src_dst: RegId(1) }
+4: LoadLiteral { dst: RegId(2), lit: Int(3) }
+5: Collect { src_dst: RegId(2) }
+6: BinaryOp { lhs_dst: RegId(1), op: Math(Multiply), rhs: RegId(2) }
+7: Collect { src_dst: RegId(1) }
+8: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(1) }
+9: Collect { src_dst: RegId(0) }
+10: LoadLiteral { dst: RegId(3), lit: Int(4) }
+11: Collect { src_dst: RegId(3) }
+12: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(3) }
+13: Return { src: RegId(0) }

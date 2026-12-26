@@ -1,0 +1,146 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_mutation.nu
+---
+==== COMPILER ====
+0: Variable (4 to 9) "count"
+1: Name (11 to 14) "int"
+2: Type { name: NodeId(1), args: None, optional: false } (11 to 14)
+3: Int (17 to 18) "0"
+4: PipeElement { expr: NodeId(3), redirection: None } (17 to 18)
+5: Let { variable_name: NodeId(0), ty: Some(NodeId(2)), initializer: NodeId(4), is_mutable: true } (0 to 18)
+6: Variable (102 to 119) "bad_initial_count"
+7: Name (121 to 124) "int"
+8: Type { name: NodeId(7), args: None, optional: false } (121 to 124)
+9: String (127 to 133) ""zero""
+10: PipeElement { expr: NodeId(9), redirection: None } (127 to 133)
+11: Let { variable_name: NodeId(6), ty: Some(NodeId(8)), initializer: NodeId(10), is_mutable: true } (98 to 133)
+12: Variable (176 to 182) "$count"
+13: Assignment (183 to 184)
+14: Int (185 to 186) "1"
+15: PipeElement { expr: NodeId(14), redirection: None } (185 to 186)
+16: BinaryOp { lhs: NodeId(12), op: NodeId(13), rhs: NodeId(15) } (176 to 186)
+17: Variable (187 to 193) "$count"
+18: AddAssignment (194 to 196)
+19: Int (197 to 198) "2"
+20: BinaryOp { lhs: NodeId(17), op: NodeId(18), rhs: NodeId(19) } (187 to 198)
+21: Variable (199 to 205) "$count"
+22: MultiplyAssignment (206 to 208)
+23: Int (209 to 210) "3"
+24: BinaryOp { lhs: NodeId(21), op: NodeId(22), rhs: NodeId(23) } (199 to 210)
+25: Variable (278 to 284) "$count"
+26: Assignment (285 to 286)
+27: String (287 to 292) ""one""
+28: PipeElement { expr: NodeId(27), redirection: None } (287 to 292)
+29: BinaryOp { lhs: NodeId(25), op: NodeId(26), rhs: NodeId(28) } (278 to 292)
+30: Variable (362 to 368) "$count"
+31: AddAssignment (369 to 371)
+32: String (372 to 377) ""two""
+33: BinaryOp { lhs: NodeId(30), op: NodeId(31), rhs: NodeId(32) } (362 to 377)
+34: Variable (450 to 456) "$count"
+35: SubtractAssignment (457 to 459)
+36: String (460 to 465) ""two""
+37: BinaryOp { lhs: NodeId(34), op: NodeId(35), rhs: NodeId(36) } (450 to 465)
+38: Variable (540 to 546) "$count"
+39: DivideAssignment (547 to 549)
+40: Int (550 to 551) "2"
+41: BinaryOp { lhs: NodeId(38), op: NodeId(39), rhs: NodeId(40) } (540 to 551)
+42: Variable (557 to 562) "names"
+43: Name (564 to 568) "list"
+44: Name (569 to 575) "string"
+45: Type { name: NodeId(44), args: None, optional: false } (569 to 575)
+46: TypeArgs(TypeArgsId(0)) (568 to 576) - sub_nodes: 45
+47: Type { name: NodeId(43), args: Some(NodeId(46)), optional: false } (564 to 568)
+48: String (580 to 587) ""alice""
+49: List(ListId(0)) (579 to 587) - sub_nodes: 48
+50: PipeElement { expr: NodeId(49), redirection: None } (579 to 588)
+51: Let { variable_name: NodeId(42), ty: Some(NodeId(47)), initializer: NodeId(50), is_mutable: true } (553 to 588)
+52: Variable (589 to 595) "$names"
+53: AppendAssignment (596 to 599)
+54: String (601 to 606) ""bob""
+55: List(ListId(1)) (600 to 606) - sub_nodes: 54
+56: BinaryOp { lhs: NodeId(52), op: NodeId(53), rhs: NodeId(55) } (589 to 606)
+57: Variable (671 to 677) "$names"
+58: AppendAssignment (678 to 681)
+59: Int (683 to 684) "1"
+60: List(ListId(2)) (682 to 684) - sub_nodes: 59
+61: BinaryOp { lhs: NodeId(57), op: NodeId(58), rhs: NodeId(60) } (671 to 684)
+62: Block(BlockId(0)) (0 to 686) - sub_nodes: 5,11,...,56,61
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(62)
+  variables: [ bad_initial_count: NodeId(6), count: NodeId(0), names: NodeId(42) ]
+==== TYPES ====
+0: int
+1: unknown
+2: int
+3: int
+4: int
+5: ()
+6: int
+7: unknown
+8: int
+9: string
+10: string
+11: ()
+12: int
+13: forbidden
+14: int
+15: int
+16: ()
+17: int
+18: forbidden
+19: int
+20: ()
+21: int
+22: forbidden
+23: int
+24: ()
+25: int
+26: forbidden
+27: string
+28: string
+29: ()
+30: int
+31: forbidden
+32: string
+33: ()
+34: int
+35: forbidden
+36: string
+37: ()
+38: int
+39: forbidden
+40: int
+41: ()
+42: list<string>
+43: unknown
+44: unknown
+45: string
+46: forbidden
+47: list<string>
+48: string
+49: list<string>
+50: list<string>
+51: ()
+52: list<string>
+53: forbidden
+54: string
+55: list<string>
+56: ()
+57: list<string>
+58: forbidden
+59: int
+60: list<int>
+61: ()
+62: ()
+==== TYPE ERRORS ====
+Error (NodeId 9): Expected int, got string
+Error (NodeId 27): Expected int, got string
+Error (NodeId 32): Expected number, got string
+Error (NodeId 31): Assignment result number cannot be stored in int
+Error (NodeId 36): Expected number, got string
+Error (NodeId 35): Assignment result number cannot be stored in int
+Error (NodeId 39): Assignment result float cannot be stored in int
+Error (NodeId 59): Expected string, got int

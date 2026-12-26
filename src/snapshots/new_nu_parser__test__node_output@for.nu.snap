@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/for.nu
 ---
@@ -83,7 +84,62 @@ input_file: tests/for.nu
 33: ()
 34: ()
 ==== IR ====
-register_count: 0
+register_count: 13
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 3): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: true } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Int(0) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(5), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadLiteral { dst: RegId(0), lit: Empty }
+6: LoadLiteral { dst: RegId(1), lit: List { capacity: 3 } }
+7: LoadLiteral { dst: RegId(2), lit: Int(1) }
+8: Collect { src_dst: RegId(2) }
+9: ListPush { src_dst: RegId(1), item: RegId(2) }
+10: LoadLiteral { dst: RegId(3), lit: Int(2) }
+11: Collect { src_dst: RegId(3) }
+12: ListPush { src_dst: RegId(1), item: RegId(3) }
+13: LoadLiteral { dst: RegId(4), lit: Int(3) }
+14: Collect { src_dst: RegId(4) }
+15: ListPush { src_dst: RegId(1), item: RegId(4) }
+16: Iterate { dst: RegId(0), stream: RegId(1), end_index: 28 }
+17: StoreVariable { var_id: VarId(6), src: RegId(0) }
+18: LoadVariable { dst: RegId(5), var_id: VarId(5), preserve_origin: false }
+19: Collect { src_dst: RegId(5) }
+20: LoadVariable { dst: RegId(6), var_id: VarId(6), preserve_origin: false }
+21: Collect { src_dst: RegId(6) }
+22: BinaryOp { lhs_dst: RegId(5), op: Math(Add), rhs: RegId(6) }
+23: Collect { src_dst: RegId(5) }
+24: StoreVariable { var_id: VarId(5), src: RegId(5) }
+25: LoadLiteral { dst: RegId(0), lit: Empty }
+26: Drain { src: RegId(0) }
+27: Jump { index: 16 }
+28: Drop { src: RegId(1) }
+29: LoadLiteral { dst: RegId(0), lit: Empty }
+30: Drain { src: RegId(0) }
+31: LoadLiteral { dst: RegId(0), lit: Empty }
+32: LoadLiteral { dst: RegId(7), lit: List { capacity: 3 } }
+33: LoadLiteral { dst: RegId(8), lit: Int(4) }
+34: Collect { src_dst: RegId(8) }
+35: ListPush { src_dst: RegId(7), item: RegId(8) }
+36: LoadLiteral { dst: RegId(9), lit: Int(5) }
+37: Collect { src_dst: RegId(9) }
+38: ListPush { src_dst: RegId(7), item: RegId(9) }
+39: LoadLiteral { dst: RegId(10), lit: Int(6) }
+40: Collect { src_dst: RegId(10) }
+41: ListPush { src_dst: RegId(7), item: RegId(10) }
+42: Iterate { dst: RegId(0), stream: RegId(7), end_index: 54 }
+43: StoreVariable { var_id: VarId(7), src: RegId(0) }
+44: LoadVariable { dst: RegId(11), var_id: VarId(5), preserve_origin: false }
+45: Collect { src_dst: RegId(11) }
+46: LoadVariable { dst: RegId(12), var_id: VarId(7), preserve_origin: false }
+47: Collect { src_dst: RegId(12) }
+48: BinaryOp { lhs_dst: RegId(11), op: Math(Add), rhs: RegId(12) }
+49: Collect { src_dst: RegId(11) }
+50: StoreVariable { var_id: VarId(5), src: RegId(11) }
+51: LoadLiteral { dst: RegId(0), lit: Empty }
+52: Drain { src: RegId(0) }
+53: Jump { index: 42 }
+54: Drop { src: RegId(7) }
+55: LoadLiteral { dst: RegId(0), lit: Empty }
+56: Return { src: RegId(0) }

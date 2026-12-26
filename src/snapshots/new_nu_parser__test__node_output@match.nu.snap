@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/match.nu
 ---
@@ -22,7 +23,7 @@ input_file: tests/match.nu
 15: Variable (77 to 79) "$w"
 16: BinaryOp { lhs: NodeId(13), op: NodeId(14), rhs: NodeId(15) } (73 to 79)
 17: Block(BlockId(0)) (59 to 82) - sub_nodes: 12,16
-18: Closure { params: None, block: NodeId(17) } (53 to 83)
+18: Block(BlockId(0)) (53 to 83) - sub_nodes: 12,16
 19: Int (87 to 88) "3"
 20: Null (92 to 96)
 21: String (100 to 101) "_"

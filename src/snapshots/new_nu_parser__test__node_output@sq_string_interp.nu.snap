@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/sq_string_interp.nu
 ---
@@ -92,7 +93,79 @@ input_file: tests/sq_string_interp.nu
 40: string
 41: string
 ==== IR ====
-register_count: 0
+register_count: 25
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 0): node StringInterp(StringInterpId(0)) not suported yet
+0: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 0, len: 0 }) }
+1: Drain { src: RegId(0) }
+2: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 0, len: 0 }) }
+3: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 3 }) }
+4: StringAppend { src_dst: RegId(0), val: RegId(1) }
+5: Drain { src: RegId(0) }
+6: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 3, len: 0 }) }
+7: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 3, len: 4 }) }
+8: StringAppend { src_dst: RegId(0), val: RegId(2) }
+9: Drain { src: RegId(0) }
+10: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 7, len: 0 }) }
+11: LoadLiteral { dst: RegId(3), lit: Int(1) }
+12: StringAppend { src_dst: RegId(0), val: RegId(3) }
+13: LoadLiteral { dst: RegId(4), lit: String(DataSlice { start: 7, len: 3 }) }
+14: StringAppend { src_dst: RegId(0), val: RegId(4) }
+15: Drain { src: RegId(0) }
+16: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 10, len: 0 }) }
+17: LoadLiteral { dst: RegId(5), lit: String(DataSlice { start: 10, len: 3 }) }
+18: StringAppend { src_dst: RegId(0), val: RegId(5) }
+19: LoadLiteral { dst: RegId(6), lit: Int(1) }
+20: StringAppend { src_dst: RegId(0), val: RegId(6) }
+21: LoadLiteral { dst: RegId(7), lit: String(DataSlice { start: 13, len: 3 }) }
+22: StringAppend { src_dst: RegId(0), val: RegId(7) }
+23: Drain { src: RegId(0) }
+24: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 16, len: 0 }) }
+25: LoadLiteral { dst: RegId(8), lit: String(DataSlice { start: 16, len: 3 }) }
+26: StringAppend { src_dst: RegId(0), val: RegId(8) }
+27: LoadLiteral { dst: RegId(9), lit: Int(1) }
+28: StringAppend { src_dst: RegId(0), val: RegId(9) }
+29: LoadLiteral { dst: RegId(10), lit: String(DataSlice { start: 19, len: 3 }) }
+30: StringAppend { src_dst: RegId(0), val: RegId(10) }
+31: Drain { src: RegId(0) }
+32: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 22, len: 0 }) }
+33: LoadLiteral { dst: RegId(11), lit: String(DataSlice { start: 22, len: 3 }) }
+34: StringAppend { src_dst: RegId(0), val: RegId(11) }
+35: LoadLiteral { dst: RegId(12), lit: Int(1) }
+36: Collect { src_dst: RegId(12) }
+37: LoadLiteral { dst: RegId(13), lit: Int(3) }
+38: Collect { src_dst: RegId(13) }
+39: LoadLiteral { dst: RegId(14), lit: Int(4) }
+40: Collect { src_dst: RegId(14) }
+41: BinaryOp { lhs_dst: RegId(13), op: Math(Add), rhs: RegId(14) }
+42: Collect { src_dst: RegId(13) }
+43: BinaryOp { lhs_dst: RegId(12), op: Math(Add), rhs: RegId(13) }
+44: StringAppend { src_dst: RegId(0), val: RegId(12) }
+45: LoadLiteral { dst: RegId(15), lit: String(DataSlice { start: 25, len: 3 }) }
+46: StringAppend { src_dst: RegId(0), val: RegId(15) }
+47: Drain { src: RegId(0) }
+48: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 28, len: 0 }) }
+49: LoadLiteral { dst: RegId(16), lit: String(DataSlice { start: 28, len: 3 }) }
+50: StringAppend { src_dst: RegId(0), val: RegId(16) }
+51: LoadLiteral { dst: RegId(17), lit: String(DataSlice { start: 31, len: 0 }) }
+52: StringAppend { src_dst: RegId(0), val: RegId(17) }
+53: LoadLiteral { dst: RegId(18), lit: String(DataSlice { start: 31, len: 3 }) }
+54: StringAppend { src_dst: RegId(0), val: RegId(18) }
+55: Drain { src: RegId(0) }
+56: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 34, len: 0 }) }
+57: LoadLiteral { dst: RegId(19), lit: String(DataSlice { start: 34, len: 3 }) }
+58: StringAppend { src_dst: RegId(0), val: RegId(19) }
+59: LoadLiteral { dst: RegId(20), lit: String(DataSlice { start: 37, len: 0 }) }
+60: LoadLiteral { dst: RegId(21), lit: Int(1) }
+61: Collect { src_dst: RegId(21) }
+62: LoadLiteral { dst: RegId(22), lit: Int(2) }
+63: Collect { src_dst: RegId(22) }
+64: LoadLiteral { dst: RegId(23), lit: Int(3) }
+65: Collect { src_dst: RegId(23) }
+66: BinaryOp { lhs_dst: RegId(22), op: Math(Add), rhs: RegId(23) }
+67: Collect { src_dst: RegId(22) }
+68: BinaryOp { lhs_dst: RegId(21), op: Math(Add), rhs: RegId(22) }
+69: StringAppend { src_dst: RegId(20), val: RegId(21) }
+70: StringAppend { src_dst: RegId(0), val: RegId(20) }
+71: LoadLiteral { dst: RegId(24), lit: String(DataSlice { start: 37, len: 3 }) }
+72: StringAppend { src_dst: RegId(0), val: RegId(24) }
+73: Return { src: RegId(0) }

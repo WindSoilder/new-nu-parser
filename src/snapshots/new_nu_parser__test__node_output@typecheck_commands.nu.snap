@@ -1,0 +1,391 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_commands.nu
+---
+==== COMPILER ====
+0: Name (4 to 7) "add"
+1: Name (9 to 10) "x"
+2: Name (12 to 15) "int"
+3: Type { name: NodeId(2), args: None, optional: false } (12 to 15)
+4: PosParam { name: NodeId(1), ty: Some(NodeId(3)), custom_completion: None, default: None, is_optional: false } (9 to 15)
+5: Name (17 to 18) "y"
+6: Name (20 to 23) "int"
+7: Type { name: NodeId(6), args: None, optional: false } (20 to 23)
+8: PosParam { name: NodeId(5), ty: Some(NodeId(7)), custom_completion: None, default: None, is_optional: false } (17 to 23)
+9: Params(ParamsId(0)) (8 to 24) - sub_nodes: 4,8
+10: Name (27 to 34) "nothing"
+11: Type { name: NodeId(10), args: None, optional: false } (27 to 34)
+12: Name (38 to 41) "int"
+13: Type { name: NodeId(12), args: None, optional: false } (38 to 41)
+14: InOutType(NodeId(11), NodeId(13)) (27 to 42)
+15: InOutTypes(InOutTypesId(0)) (27 to 42) - sub_nodes: 14
+16: Variable (46 to 48) "$x"
+17: Plus (49 to 50)
+18: Variable (51 to 53) "$y"
+19: BinaryOp { lhs: NodeId(16), op: NodeId(17), rhs: NodeId(18) } (46 to 53)
+20: Block(BlockId(0)) (42 to 55) - sub_nodes: 19
+21: Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(9), in_out_types: Some(NodeId(15)), block: NodeId(20), env: false, wrapped: false } (0 to 55)
+22: Name (61 to 70) "configure"
+23: Name (74 to 79) "count"
+24: FlagLong(NodeId(23)) (72 to 79)
+25: Name (81 to 84) "int"
+26: Type { name: NodeId(25), args: None, optional: false } (81 to 84)
+27: Int (87 to 88) "1"
+28: FlagParam { long: NodeId(24), short: None, ty: Some(NodeId(26)), custom_completion: None, default: Some(NodeId(27)) } (72 to 88)
+29: Name (92 to 99) "verbose"
+30: FlagLong(NodeId(29)) (90 to 99)
+31: SwitchFlagParam { long: NodeId(30), short: None } (90 to 99)
+32: Params(ParamsId(1)) (71 to 100) - sub_nodes: 28,31
+33: Variable (106 to 112) "$count"
+34: Variable (114 to 122) "$verbose"
+35: List(ListId(0)) (105 to 122) - sub_nodes: 33,34
+36: Block(BlockId(1)) (101 to 125) - sub_nodes: 35
+37: Def { attributes: None, name: NodeId(22), type_params: None, params: NodeId(32), in_out_types: None, block: NodeId(36), env: false, wrapped: false } (57 to 125)
+38: Name (131 to 145) "optional-value"
+39: Name (147 to 152) "value"
+40: Name (155 to 161) "string"
+41: Type { name: NodeId(40), args: None, optional: false } (155 to 161)
+42: PosParam { name: NodeId(39), ty: Some(NodeId(41)), custom_completion: None, default: None, is_optional: true } (147 to 161)
+43: Params(ParamsId(2)) (146 to 162) - sub_nodes: 42
+44: Variable (167 to 173) "$value"
+45: Block(BlockId(2)) (163 to 175) - sub_nodes: 44
+46: Def { attributes: None, name: NodeId(38), type_params: None, params: NodeId(43), in_out_types: None, block: NodeId(45), env: false, wrapped: false } (127 to 175)
+47: Name (181 to 194) "collect-names"
+48: Name (199 to 204) "names"
+49: Name (206 to 212) "string"
+50: Type { name: NodeId(49), args: None, optional: false } (206 to 212)
+51: RestParam { name: NodeId(48), ty: Some(NodeId(50)), custom_completion: None } (199 to 212)
+52: Params(ParamsId(3)) (195 to 213) - sub_nodes: 51
+53: Variable (218 to 224) "$names"
+54: Block(BlockId(3)) (214 to 226) - sub_nodes: 53
+55: Def { attributes: None, name: NodeId(47), type_params: None, params: NodeId(52), in_out_types: None, block: NodeId(54), env: false, wrapped: false } (177 to 226)
+56: Name (232 to 242) "short-flag"
+57: Name (246 to 251) "count"
+58: FlagLong(NodeId(57)) (244 to 251)
+59: Name (253 to 254) "c"
+60: FlagShort(NodeId(59)) (252 to 254)
+61: Name (257 to 260) "int"
+62: Type { name: NodeId(61), args: None, optional: false } (257 to 260)
+63: Int (263 to 264) "1"
+64: FlagParam { long: NodeId(58), short: Some(NodeId(60)), ty: Some(NodeId(62)), custom_completion: None, default: Some(NodeId(63)) } (244 to 264)
+65: Params(ParamsId(4)) (243 to 265) - sub_nodes: 64
+66: Variable (270 to 276) "$count"
+67: Block(BlockId(4)) (266 to 278) - sub_nodes: 66
+68: Def { attributes: None, name: NodeId(56), type_params: None, params: NodeId(65), in_out_types: None, block: NodeId(67), env: false, wrapped: false } (228 to 278)
+69: Name (284 to 300) "inferred-default"
+70: Name (302 to 307) "value"
+71: Int (310 to 311) "3"
+72: PosParam { name: NodeId(70), ty: None, custom_completion: None, default: Some(NodeId(71)), is_optional: false } (302 to 311)
+73: Params(ParamsId(5)) (301 to 312) - sub_nodes: 72
+74: Variable (317 to 323) "$value"
+75: Block(BlockId(5)) (313 to 325) - sub_nodes: 74
+76: Def { attributes: None, name: NodeId(69), type_params: None, params: NodeId(73), in_out_types: None, block: NodeId(75), env: false, wrapped: false } (280 to 325)
+77: Variable (331 to 334) "sum"
+78: Name (337 to 340) "add"
+79: Int (341 to 342) "1"
+80: Int (343 to 344) "2"
+81: Call(CallId(0)) (337 to 344) - sub_nodes: 78,79,80
+82: PipeElement { expr: NodeId(81), redirection: None } (337 to 344)
+83: Let { variable_name: NodeId(77), ty: None, initializer: NodeId(82), is_mutable: false } (327 to 344)
+84: Variable (349 to 357) "defaults"
+85: Name (360 to 369) "configure"
+86: Call(CallId(1)) (360 to 369) - sub_nodes: 85
+87: PipeElement { expr: NodeId(86), redirection: None } (360 to 369)
+88: Let { variable_name: NodeId(84), ty: None, initializer: NodeId(87), is_mutable: false } (345 to 369)
+89: Variable (374 to 384) "configured"
+90: Name (387 to 396) "configure"
+91: Name (399 to 404) "count"
+92: FlagLong(NodeId(91)) (397 to 404)
+93: Int (405 to 406) "3"
+94: Name (409 to 416) "verbose"
+95: FlagLong(NodeId(94)) (407 to 416)
+96: Call(CallId(2)) (387 to 416) - sub_nodes: 90,92,93,95
+97: PipeElement { expr: NodeId(96), redirection: None } (387 to 416)
+98: Let { variable_name: NodeId(89), ty: None, initializer: NodeId(97), is_mutable: false } (370 to 416)
+99: Variable (421 to 427) "absent"
+100: Name (430 to 444) "optional-value"
+101: Call(CallId(3)) (430 to 444) - sub_nodes: 100
+102: PipeElement { expr: NodeId(101), redirection: None } (430 to 444)
+103: Let { variable_name: NodeId(99), ty: None, initializer: NodeId(102), is_mutable: false } (417 to 444)
+104: Variable (449 to 456) "present"
+105: Name (459 to 473) "optional-value"
+106: String (474 to 481) ""hello""
+107: Call(CallId(4)) (459 to 481) - sub_nodes: 105,106
+108: PipeElement { expr: NodeId(107), redirection: None } (459 to 481)
+109: Let { variable_name: NodeId(104), ty: None, initializer: NodeId(108), is_mutable: false } (445 to 481)
+110: Variable (486 to 491) "names"
+111: Name (494 to 507) "collect-names"
+112: String (508 to 515) ""alice""
+113: String (516 to 521) ""bob""
+114: Call(CallId(5)) (494 to 521) - sub_nodes: 111,112,113
+115: PipeElement { expr: NodeId(114), redirection: None } (494 to 521)
+116: Let { variable_name: NodeId(110), ty: None, initializer: NodeId(115), is_mutable: false } (482 to 521)
+117: Variable (526 to 537) "short_count"
+118: Name (540 to 550) "short-flag"
+119: Name (552 to 553) "c"
+120: FlagShort(NodeId(119)) (551 to 553)
+121: Int (554 to 555) "3"
+122: Call(CallId(6)) (540 to 555) - sub_nodes: 118,120,121
+123: PipeElement { expr: NodeId(122), redirection: None } (540 to 555)
+124: Let { variable_name: NodeId(117), ty: None, initializer: NodeId(123), is_mutable: false } (522 to 555)
+125: Variable (560 to 574) "inferred_value"
+126: Name (577 to 593) "inferred-default"
+127: Int (594 to 595) "4"
+128: Call(CallId(7)) (577 to 595) - sub_nodes: 126,127
+129: PipeElement { expr: NodeId(128), redirection: None } (577 to 595)
+130: Let { variable_name: NodeId(125), ty: None, initializer: NodeId(129), is_mutable: false } (556 to 595)
+131: Variable (632 to 639) "bad_add"
+132: Name (642 to 645) "add"
+133: String (646 to 651) ""one""
+134: Int (652 to 653) "2"
+135: Call(CallId(8)) (642 to 653) - sub_nodes: 132,133,134
+136: PipeElement { expr: NodeId(135), redirection: None } (642 to 653)
+137: Let { variable_name: NodeId(131), ty: None, initializer: NodeId(136), is_mutable: false } (628 to 653)
+138: Variable (696 to 704) "bad_flag"
+139: Name (707 to 716) "configure"
+140: Name (719 to 724) "count"
+141: FlagLong(NodeId(140)) (717 to 724)
+142: String (725 to 731) ""many""
+143: Call(CallId(9)) (707 to 731) - sub_nodes: 139,141,142
+144: PipeElement { expr: NodeId(143), redirection: None } (707 to 731)
+145: Let { variable_name: NodeId(138), ty: None, initializer: NodeId(144), is_mutable: false } (692 to 731)
+146: Variable (789 to 797) "bad_rest"
+147: Name (800 to 813) "collect-names"
+148: String (814 to 821) ""alice""
+149: Int (822 to 823) "2"
+150: Call(CallId(10)) (800 to 823) - sub_nodes: 147,148,149
+151: PipeElement { expr: NodeId(150), redirection: None } (800 to 823)
+152: Let { variable_name: NodeId(146), ty: None, initializer: NodeId(151), is_mutable: false } (785 to 823)
+153: Name (896 to 907) "bad-default"
+154: Name (911 to 916) "count"
+155: FlagLong(NodeId(154)) (909 to 916)
+156: Name (918 to 921) "int"
+157: Type { name: NodeId(156), args: None, optional: false } (918 to 921)
+158: String (924 to 930) ""many""
+159: FlagParam { long: NodeId(155), short: None, ty: Some(NodeId(157)), custom_completion: None, default: Some(NodeId(158)) } (909 to 930)
+160: Params(ParamsId(6)) (908 to 931) - sub_nodes: 159
+161: Variable (936 to 942) "$count"
+162: Block(BlockId(6)) (932 to 944) - sub_nodes: 161
+163: Def { attributes: None, name: NodeId(153), type_params: None, params: NodeId(160), in_out_types: None, block: NodeId(162), env: false, wrapped: false } (892 to 944)
+164: Variable (1024 to 1044) "bad_inferred_default"
+165: Name (1047 to 1063) "inferred-default"
+166: String (1064 to 1070) ""four""
+167: Call(CallId(11)) (1047 to 1070) - sub_nodes: 165,166
+168: PipeElement { expr: NodeId(167), redirection: None } (1047 to 1070)
+169: Let { variable_name: NodeId(164), ty: None, initializer: NodeId(168), is_mutable: false } (1020 to 1070)
+170: Variable (1147 to 1161) "bad_short_flag"
+171: Name (1164 to 1174) "short-flag"
+172: Name (1176 to 1177) "c"
+173: FlagShort(NodeId(172)) (1175 to 1177)
+174: String (1178 to 1184) ""many""
+175: Call(CallId(12)) (1164 to 1184) - sub_nodes: 171,173,174
+176: PipeElement { expr: NodeId(175), redirection: None } (1164 to 1184)
+177: Let { variable_name: NodeId(170), ty: None, initializer: NodeId(176), is_mutable: false } (1143 to 1184)
+178: Block(BlockId(7)) (0 to 1185) - sub_nodes: 21,37,...,169,177
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(178)
+  variables: [ absent: NodeId(99), bad_add: NodeId(131), bad_flag: NodeId(138), bad_inferred_default: NodeId(164), bad_rest: NodeId(146), bad_short_flag: NodeId(170), configured: NodeId(89), defaults: NodeId(84), inferred_value: NodeId(125), names: NodeId(110), present: NodeId(104), short_count: NodeId(117), sum: NodeId(77) ]
+      decls: [ add: NodeId(0), bad-default: NodeId(153), collect-names: NodeId(47), configure: NodeId(22), inferred-default: NodeId(69), optional-value: NodeId(38), short-flag: NodeId(56) ]
+1: Frame Scope, node_id: NodeId(20)
+  variables: [ x: NodeId(1), y: NodeId(5) ]
+2: Frame Scope, node_id: NodeId(36)
+  variables: [ count: NodeId(23), verbose: NodeId(29) ]
+3: Frame Scope, node_id: NodeId(45)
+  variables: [ value: NodeId(39) ]
+4: Frame Scope, node_id: NodeId(54)
+  variables: [ names: NodeId(48) ]
+5: Frame Scope, node_id: NodeId(67)
+  variables: [ count: NodeId(57) ]
+6: Frame Scope, node_id: NodeId(75)
+  variables: [ value: NodeId(70) ]
+7: Frame Scope, node_id: NodeId(162)
+  variables: [ count: NodeId(154) ]
+==== TYPES ====
+0: unknown
+1: unknown
+2: unknown
+3: int
+4: int
+5: unknown
+6: unknown
+7: int
+8: int
+9: forbidden
+10: unknown
+11: nothing
+12: unknown
+13: int
+14: unknown
+15: unknown
+16: int
+17: forbidden
+18: int
+19: int
+20: int
+21: ()
+22: unknown
+23: unknown
+24: unknown
+25: unknown
+26: int
+27: int
+28: int
+29: unknown
+30: unknown
+31: bool
+32: forbidden
+33: int
+34: bool
+35: list<oneof<bool, int>>
+36: list<oneof<bool, int>>
+37: ()
+38: unknown
+39: unknown
+40: unknown
+41: string
+42: string
+43: forbidden
+44: string
+45: string
+46: ()
+47: unknown
+48: unknown
+49: unknown
+50: string
+51: string
+52: forbidden
+53: list<string>
+54: list<string>
+55: ()
+56: unknown
+57: unknown
+58: unknown
+59: unknown
+60: unknown
+61: unknown
+62: int
+63: int
+64: int
+65: forbidden
+66: int
+67: int
+68: ()
+69: unknown
+70: unknown
+71: int
+72: int
+73: forbidden
+74: int
+75: int
+76: ()
+77: int
+78: unknown
+79: int
+80: int
+81: int
+82: int
+83: ()
+84: list<oneof<bool, int>>
+85: unknown
+86: list<oneof<bool, int>>
+87: list<oneof<bool, int>>
+88: ()
+89: list<oneof<bool, int>>
+90: unknown
+91: unknown
+92: unknown
+93: int
+94: unknown
+95: unknown
+96: list<oneof<bool, int>>
+97: list<oneof<bool, int>>
+98: ()
+99: string
+100: unknown
+101: string
+102: string
+103: ()
+104: string
+105: unknown
+106: string
+107: string
+108: string
+109: ()
+110: list<string>
+111: unknown
+112: string
+113: string
+114: list<string>
+115: list<string>
+116: ()
+117: int
+118: unknown
+119: unknown
+120: unknown
+121: int
+122: int
+123: int
+124: ()
+125: int
+126: unknown
+127: int
+128: int
+129: int
+130: ()
+131: int
+132: unknown
+133: string
+134: int
+135: int
+136: int
+137: ()
+138: list<oneof<bool, int>>
+139: unknown
+140: unknown
+141: unknown
+142: string
+143: list<oneof<bool, int>>
+144: list<oneof<bool, int>>
+145: ()
+146: list<string>
+147: unknown
+148: string
+149: int
+150: list<string>
+151: list<string>
+152: ()
+153: unknown
+154: unknown
+155: unknown
+156: unknown
+157: int
+158: string
+159: int
+160: forbidden
+161: int
+162: int
+163: ()
+164: int
+165: unknown
+166: string
+167: int
+168: int
+169: ()
+170: int
+171: unknown
+172: unknown
+173: unknown
+174: string
+175: int
+176: int
+177: ()
+178: ()
+==== TYPE ERRORS ====
+Error (NodeId 158): Expected int, got string
+Error (NodeId 133): Expected int, got string
+Error (NodeId 142): Expected int, got string
+Error (NodeId 149): Expected string, got int
+Error (NodeId 166): Expected int, got string
+Error (NodeId 174): Expected int, got string

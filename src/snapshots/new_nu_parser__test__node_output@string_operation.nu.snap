@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/string_operation.nu
 ---
@@ -18,8 +19,11 @@ input_file: tests/string_operation.nu
 3: string
 4: string
 ==== IR ====
-register_count: 0
+register_count: 2
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 0): node String not suported yet
-
+0: LoadLiteral { dst: RegId(0), lit: String(DataSlice { start: 0, len: 3 }) }
+1: Collect { src_dst: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 3, len: 3 }) }
+3: Collect { src_dst: RegId(1) }
+4: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(1) }
+5: Return { src: RegId(0) }

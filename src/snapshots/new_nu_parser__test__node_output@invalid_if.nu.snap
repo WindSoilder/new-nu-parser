@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/invalid_if.nu
 ---
@@ -25,9 +26,3 @@ input_file: tests/invalid_if.nu
 6: int
 ==== TYPE ERRORS ====
 Error (NodeId 0): Expected bool, got int
-==== IR ====
-register_count: 0
-file_count: 0
-==== IR ERRORS ====
-Error (NodeId 5): node If { condition: NodeId(0), then_block: NodeId(2), else_block: Some(NodeId(4)) } not suported yet
-

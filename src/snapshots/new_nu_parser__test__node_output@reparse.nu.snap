@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/reparse.nu
 ---
@@ -30,8 +31,8 @@ input_file: tests/reparse.nu
 1: unknown
 2: any
 3: forbidden
-4: unknown
-5: unknown
+4: any
+5: any
 6: closure
 7: closure
 8: ()
@@ -43,7 +44,20 @@ input_file: tests/reparse.nu
 14: ()
 15: ()
 ==== IR ====
-register_count: 0
+register_count: 3
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 8): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(7), is_mutable: false } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Closure(BlockId(0)) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(6), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadLiteral { dst: RegId(0), lit: Record { capacity: 1 } }
+6: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 1 }) }
+7: Collect { src_dst: RegId(1) }
+8: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 1, len: 1 }) }
+9: Collect { src_dst: RegId(2) }
+10: RecordInsert { src_dst: RegId(0), key: RegId(1), val: RegId(2) }
+11: Collect { src_dst: RegId(0) }
+12: StoreVariable { var_id: VarId(7), src: RegId(0) }
+13: LoadLiteral { dst: RegId(0), lit: Empty }
+14: Return { src: RegId(0) }

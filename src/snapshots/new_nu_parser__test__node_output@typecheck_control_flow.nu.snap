@@ -1,0 +1,224 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_control_flow.nu
+---
+==== COMPILER ====
+0: Variable (20 to 34) "numeric_branch"
+1: True (40 to 44)
+2: Int (47 to 48) "1"
+3: Block(BlockId(0)) (45 to 51) - sub_nodes: 2
+4: Float (58 to 61) "2.5"
+5: Block(BlockId(1)) (56 to 63) - sub_nodes: 4
+6: If { condition: NodeId(1), then_block: NodeId(3), else_block: Some(NodeId(5)) } (37 to 63)
+7: PipeElement { expr: NodeId(6), redirection: None } (37 to 63)
+8: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(7), is_mutable: false } (16 to 63)
+9: Variable (68 to 80) "union_branch"
+10: True (86 to 90)
+11: String (93 to 98) ""yes""
+12: Block(BlockId(2)) (91 to 101) - sub_nodes: 11
+13: Int (108 to 109) "0"
+14: Block(BlockId(3)) (106 to 111) - sub_nodes: 13
+15: If { condition: NodeId(10), then_block: NodeId(12), else_block: Some(NodeId(14)) } (83 to 111)
+16: PipeElement { expr: NodeId(15), redirection: None } (83 to 111)
+17: Let { variable_name: NodeId(9), ty: None, initializer: NodeId(16), is_mutable: false } (64 to 111)
+18: Variable (116 to 127) "maybe_value"
+19: True (133 to 137)
+20: Int (140 to 141) "1"
+21: Block(BlockId(4)) (138 to 143) - sub_nodes: 20
+22: If { condition: NodeId(19), then_block: NodeId(21), else_block: None } (130 to 143)
+23: PipeElement { expr: NodeId(22), redirection: None } (130 to 145)
+24: Let { variable_name: NodeId(18), ty: None, initializer: NodeId(23), is_mutable: false } (112 to 145)
+25: Variable (193 to 203) "invalid_if"
+26: String (209 to 226) ""not a condition""
+27: Int (229 to 230) "1"
+28: Block(BlockId(5)) (227 to 233) - sub_nodes: 27
+29: Int (240 to 241) "0"
+30: Block(BlockId(6)) (238 to 243) - sub_nodes: 29
+31: If { condition: NodeId(26), then_block: NodeId(28), else_block: Some(NodeId(30)) } (206 to 243)
+32: PipeElement { expr: NodeId(31), redirection: None } (206 to 243)
+33: Let { variable_name: NodeId(25), ty: None, initializer: NodeId(32), is_mutable: false } (189 to 243)
+34: Int (283 to 284) "1"
+35: LessThan (285 to 286)
+36: Int (287 to 288) "2"
+37: BinaryOp { lhs: NodeId(34), op: NodeId(35), rhs: NodeId(36) } (283 to 288)
+38: Variable (297 to 309) "inside_while"
+39: True (312 to 316)
+40: PipeElement { expr: NodeId(39), redirection: None } (312 to 316)
+41: Let { variable_name: NodeId(38), ty: None, initializer: NodeId(40), is_mutable: false } (293 to 316)
+42: Block(BlockId(7)) (289 to 318) - sub_nodes: 41
+43: While { condition: NodeId(37), block: NodeId(42) } (277 to 318)
+44: String (362 to 379) ""not a condition""
+45: Variable (388 to 399) "unreachable"
+46: Int (402 to 403) "0"
+47: PipeElement { expr: NodeId(46), redirection: None } (402 to 403)
+48: Let { variable_name: NodeId(45), ty: None, initializer: NodeId(47), is_mutable: false } (384 to 403)
+49: Block(BlockId(8)) (380 to 405) - sub_nodes: 48
+50: While { condition: NodeId(44), block: NodeId(49) } (356 to 405)
+51: Variable (455 to 459) "item"
+52: Int (464 to 465) "1"
+53: Int (467 to 468) "2"
+54: Int (470 to 471) "3"
+55: List(ListId(0)) (463 to 471) - sub_nodes: 52,53,54
+56: Variable (481 to 488) "doubled"
+57: Variable (491 to 496) "$item"
+58: Plus (497 to 498)
+59: Variable (499 to 504) "$item"
+60: BinaryOp { lhs: NodeId(57), op: NodeId(58), rhs: NodeId(59) } (491 to 504)
+61: PipeElement { expr: NodeId(60), redirection: None } (491 to 504)
+62: Let { variable_name: NodeId(56), ty: None, initializer: NodeId(61), is_mutable: false } (477 to 504)
+63: Block(BlockId(9)) (473 to 506) - sub_nodes: 62
+64: For { variable: NodeId(51), range: NodeId(55), block: NodeId(63) } (451 to 506)
+65: Variable (572 to 576) "item"
+66: Int (580 to 583) "123"
+67: Variable (592 to 598) "copied"
+68: Variable (601 to 606) "$item"
+69: PipeElement { expr: NodeId(68), redirection: None } (601 to 606)
+70: Let { variable_name: NodeId(67), ty: None, initializer: NodeId(69), is_mutable: false } (588 to 606)
+71: Block(BlockId(10)) (584 to 608) - sub_nodes: 70
+72: For { variable: NodeId(65), range: NodeId(66), block: NodeId(71) } (568 to 608)
+73: Variable (649 to 656) "matched"
+74: Int (665 to 666) "1"
+75: Int (671 to 672) "0"
+76: String (676 to 682) ""zero""
+77: Int (686 to 687) "1"
+78: Int (691 to 692) "1"
+79: String (696 to 697) "_"
+80: Null (701 to 705)
+81: Match(MatchId(0)) (659 to 708) - sub_nodes: target: 74, arms: 75: 76,77: 78,79: 80
+82: PipeElement { expr: NodeId(81), redirection: None } (659 to 708)
+83: Let { variable_name: NodeId(73), ty: None, initializer: NodeId(82), is_mutable: false } (645 to 708)
+84: Variable (780 to 793) "invalid_match"
+85: Int (802 to 803) "1"
+86: String (808 to 813) ""one""
+87: Int (817 to 818) "1"
+88: String (822 to 823) "_"
+89: Int (827 to 828) "0"
+90: Match(MatchId(1)) (796 to 831) - sub_nodes: target: 85, arms: 86: 87,88: 89
+91: PipeElement { expr: NodeId(90), redirection: None } (796 to 831)
+92: Let { variable_name: NodeId(84), ty: None, initializer: NodeId(91), is_mutable: false } (776 to 831)
+93: Block(BlockId(11)) (0 to 832) - sub_nodes: 8,17,...,83,92
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(93)
+  variables: [ invalid_if: NodeId(25), invalid_match: NodeId(84), matched: NodeId(73), maybe_value: NodeId(18), numeric_branch: NodeId(0), union_branch: NodeId(9) ]
+1: Frame Scope, node_id: NodeId(3) (empty)
+2: Frame Scope, node_id: NodeId(5) (empty)
+3: Frame Scope, node_id: NodeId(12) (empty)
+4: Frame Scope, node_id: NodeId(14) (empty)
+5: Frame Scope, node_id: NodeId(21) (empty)
+6: Frame Scope, node_id: NodeId(28) (empty)
+7: Frame Scope, node_id: NodeId(30) (empty)
+8: Frame Scope, node_id: NodeId(42)
+  variables: [ inside_while: NodeId(38) ]
+9: Frame Scope, node_id: NodeId(49)
+  variables: [ unreachable: NodeId(45) ]
+10: Frame Scope, node_id: NodeId(63)
+  variables: [ doubled: NodeId(56), item: NodeId(51) ]
+11: Frame Scope, node_id: NodeId(71)
+  variables: [ copied: NodeId(67), item: NodeId(65) ]
+12: Frame Scope, node_id: NodeId(75) (empty)
+13: Frame Scope, node_id: NodeId(77) (empty)
+14: Frame Scope, node_id: NodeId(79) (empty)
+15: Frame Scope, node_id: NodeId(86) (empty)
+16: Frame Scope, node_id: NodeId(88) (empty)
+==== TYPES ====
+0: number
+1: bool
+2: int
+3: int
+4: float
+5: float
+6: number
+7: number
+8: ()
+9: oneof<int, string>
+10: bool
+11: string
+12: string
+13: int
+14: int
+15: oneof<int, string>
+16: oneof<int, string>
+17: ()
+18: oneof<(), int>
+19: bool
+20: int
+21: int
+22: oneof<(), int>
+23: oneof<(), int>
+24: ()
+25: int
+26: string
+27: int
+28: int
+29: int
+30: int
+31: int
+32: int
+33: ()
+34: int
+35: forbidden
+36: int
+37: bool
+38: bool
+39: bool
+40: bool
+41: ()
+42: ()
+43: ()
+44: string
+45: int
+46: int
+47: int
+48: ()
+49: ()
+50: ()
+51: int
+52: int
+53: int
+54: int
+55: list<int>
+56: int
+57: int
+58: forbidden
+59: int
+60: int
+61: int
+62: ()
+63: ()
+64: ()
+65: error
+66: int
+67: any
+68: any
+69: any
+70: ()
+71: ()
+72: ()
+73: oneof<int, nothing, string>
+74: int
+75: int
+76: string
+77: int
+78: int
+79: any
+80: nothing
+81: oneof<int, nothing, string>
+82: oneof<int, nothing, string>
+83: ()
+84: int
+85: int
+86: string
+87: int
+88: any
+89: int
+90: int
+91: int
+92: ()
+93: ()
+==== TYPE ERRORS ====
+Error (NodeId 26): Expected bool, got string
+Error (NodeId 44): Expected bool, got string
+Error (NodeId 66): For loop range is not a list
+Error (NodeId 86): The types do not match

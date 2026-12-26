@@ -1,0 +1,427 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_operators.nu
+---
+==== COMPILER ====
+0: Variable (40 to 47) "int_sum"
+1: Int (50 to 51) "1"
+2: Plus (52 to 53)
+3: Int (54 to 55) "2"
+4: BinaryOp { lhs: NodeId(1), op: NodeId(2), rhs: NodeId(3) } (50 to 55)
+5: PipeElement { expr: NodeId(4), redirection: None } (50 to 55)
+6: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(5), is_mutable: false } (36 to 55)
+7: Variable (60 to 69) "float_sum"
+8: Int (72 to 73) "1"
+9: Plus (74 to 75)
+10: Float (76 to 79) "2.5"
+11: BinaryOp { lhs: NodeId(8), op: NodeId(9), rhs: NodeId(10) } (72 to 79)
+12: PipeElement { expr: NodeId(11), redirection: None } (72 to 79)
+13: Let { variable_name: NodeId(7), ty: None, initializer: NodeId(12), is_mutable: false } (56 to 79)
+14: Variable (84 to 94) "difference"
+15: Int (97 to 98) "5"
+16: Minus (99 to 100)
+17: Int (101 to 102) "2"
+18: BinaryOp { lhs: NodeId(15), op: NodeId(16), rhs: NodeId(17) } (97 to 102)
+19: PipeElement { expr: NodeId(18), redirection: None } (97 to 102)
+20: Let { variable_name: NodeId(14), ty: None, initializer: NodeId(19), is_mutable: false } (80 to 102)
+21: Variable (107 to 114) "product"
+22: Int (117 to 118) "3"
+23: Multiply (119 to 120)
+24: Int (121 to 122) "4"
+25: BinaryOp { lhs: NodeId(22), op: NodeId(23), rhs: NodeId(24) } (117 to 122)
+26: PipeElement { expr: NodeId(25), redirection: None } (117 to 122)
+27: Let { variable_name: NodeId(21), ty: None, initializer: NodeId(26), is_mutable: false } (103 to 122)
+28: Variable (127 to 135) "quotient"
+29: Int (138 to 139) "5"
+30: Divide (140 to 141)
+31: Int (142 to 143) "2"
+32: BinaryOp { lhs: NodeId(29), op: NodeId(30), rhs: NodeId(31) } (138 to 143)
+33: PipeElement { expr: NodeId(32), redirection: None } (138 to 143)
+34: Let { variable_name: NodeId(28), ty: None, initializer: NodeId(33), is_mutable: false } (123 to 143)
+35: Variable (148 to 162) "floor_quotient"
+36: Int (165 to 166) "5"
+37: FloorDiv (167 to 169)
+38: Int (170 to 171) "2"
+39: BinaryOp { lhs: NodeId(36), op: NodeId(37), rhs: NodeId(38) } (165 to 171)
+40: PipeElement { expr: NodeId(39), redirection: None } (165 to 171)
+41: Let { variable_name: NodeId(35), ty: None, initializer: NodeId(40), is_mutable: false } (144 to 171)
+42: Variable (176 to 185) "remainder"
+43: Int (188 to 189) "5"
+44: Modulo (190 to 193)
+45: Int (194 to 195) "2"
+46: BinaryOp { lhs: NodeId(43), op: NodeId(44), rhs: NodeId(45) } (188 to 195)
+47: PipeElement { expr: NodeId(46), redirection: None } (188 to 195)
+48: Let { variable_name: NodeId(42), ty: None, initializer: NodeId(47), is_mutable: false } (172 to 195)
+49: Variable (200 to 205) "power"
+50: Int (208 to 209) "2"
+51: Pow (210 to 212)
+52: Int (213 to 214) "3"
+53: BinaryOp { lhs: NodeId(50), op: NodeId(51), rhs: NodeId(52) } (208 to 214)
+54: PipeElement { expr: NodeId(53), redirection: None } (208 to 214)
+55: Let { variable_name: NodeId(49), ty: None, initializer: NodeId(54), is_mutable: false } (196 to 214)
+56: Variable (302 to 312) "string_sum"
+57: String (315 to 319) ""nu""
+58: Plus (320 to 321)
+59: String (322 to 329) ""shell""
+60: BinaryOp { lhs: NodeId(57), op: NodeId(58), rhs: NodeId(59) } (315 to 329)
+61: PipeElement { expr: NodeId(60), redirection: None } (315 to 329)
+62: Let { variable_name: NodeId(56), ty: None, initializer: NodeId(61), is_mutable: false } (298 to 329)
+63: Variable (334 to 344) "comparison"
+64: Int (347 to 348) "1"
+65: LessThan (349 to 350)
+66: Float (351 to 354) "2.5"
+67: BinaryOp { lhs: NodeId(64), op: NodeId(65), rhs: NodeId(66) } (347 to 354)
+68: PipeElement { expr: NodeId(67), redirection: None } (347 to 354)
+69: Let { variable_name: NodeId(63), ty: None, initializer: NodeId(68), is_mutable: false } (330 to 354)
+70: Variable (359 to 367) "equality"
+71: Int (370 to 371) "1"
+72: Equal (372 to 374)
+73: Float (375 to 378) "1.0"
+74: BinaryOp { lhs: NodeId(71), op: NodeId(72), rhs: NodeId(73) } (370 to 378)
+75: PipeElement { expr: NodeId(74), redirection: None } (370 to 378)
+76: Let { variable_name: NodeId(70), ty: None, initializer: NodeId(75), is_mutable: false } (355 to 378)
+77: Variable (383 to 397) "boolean_result"
+78: True (400 to 404)
+79: And (405 to 408)
+80: False (409 to 414)
+81: BinaryOp { lhs: NodeId(78), op: NodeId(79), rhs: NodeId(80) } (400 to 414)
+82: PipeElement { expr: NodeId(81), redirection: None } (400 to 414)
+83: Let { variable_name: NodeId(77), ty: None, initializer: NodeId(82), is_mutable: false } (379 to 414)
+84: Variable (419 to 429) "membership"
+85: Int (432 to 433) "2"
+86: In (434 to 436)
+87: Int (438 to 439) "1"
+88: Int (441 to 442) "2"
+89: Int (444 to 445) "3"
+90: List(ListId(0)) (437 to 445) - sub_nodes: 87,88,89
+91: BinaryOp { lhs: NodeId(85), op: NodeId(86), rhs: NodeId(90) } (432 to 445)
+92: PipeElement { expr: NodeId(91), redirection: None } (432 to 446)
+93: Let { variable_name: NodeId(84), ty: None, initializer: NodeId(92), is_mutable: false } (415 to 446)
+94: Variable (451 to 463) "regex_result"
+95: String (466 to 475) ""nushell""
+96: RegexMatch (476 to 478)
+97: String (479 to 485) ""nu.*""
+98: BinaryOp { lhs: NodeId(95), op: NodeId(96), rhs: NodeId(97) } (466 to 485)
+99: PipeElement { expr: NodeId(98), redirection: None } (466 to 485)
+100: Let { variable_name: NodeId(94), ty: None, initializer: NodeId(99), is_mutable: false } (447 to 485)
+101: Variable (490 to 498) "appended"
+102: Int (502 to 503) "1"
+103: Int (505 to 506) "2"
+104: List(ListId(1)) (501 to 506) - sub_nodes: 102,103
+105: Append (508 to 510)
+106: Float (512 to 515) "3.5"
+107: List(ListId(2)) (511 to 515) - sub_nodes: 106
+108: BinaryOp { lhs: NodeId(104), op: NodeId(105), rhs: NodeId(107) } (501 to 515)
+109: PipeElement { expr: NodeId(108), redirection: None } (501 to 516)
+110: Let { variable_name: NodeId(101), ty: None, initializer: NodeId(109), is_mutable: false } (486 to 516)
+111: Variable (572 to 579) "bad_add"
+112: String (582 to 589) ""value""
+113: Plus (590 to 591)
+114: Int (592 to 593) "1"
+115: BinaryOp { lhs: NodeId(112), op: NodeId(113), rhs: NodeId(114) } (582 to 593)
+116: PipeElement { expr: NodeId(115), redirection: None } (582 to 593)
+117: Let { variable_name: NodeId(111), ty: None, initializer: NodeId(116), is_mutable: false } (568 to 593)
+118: Variable (598 to 610) "bad_subtract"
+119: String (613 to 620) ""value""
+120: Minus (621 to 622)
+121: Int (623 to 624) "1"
+122: BinaryOp { lhs: NodeId(119), op: NodeId(120), rhs: NodeId(121) } (613 to 624)
+123: PipeElement { expr: NodeId(122), redirection: None } (613 to 624)
+124: Let { variable_name: NodeId(118), ty: None, initializer: NodeId(123), is_mutable: false } (594 to 624)
+125: Variable (629 to 641) "bad_multiply"
+126: String (644 to 651) ""value""
+127: Multiply (652 to 653)
+128: Int (654 to 655) "2"
+129: BinaryOp { lhs: NodeId(126), op: NodeId(127), rhs: NodeId(128) } (644 to 655)
+130: PipeElement { expr: NodeId(129), redirection: None } (644 to 655)
+131: Let { variable_name: NodeId(125), ty: None, initializer: NodeId(130), is_mutable: false } (625 to 655)
+132: Variable (660 to 670) "bad_divide"
+133: True (673 to 677)
+134: Divide (678 to 679)
+135: Int (680 to 681) "2"
+136: BinaryOp { lhs: NodeId(133), op: NodeId(134), rhs: NodeId(135) } (673 to 681)
+137: PipeElement { expr: NodeId(136), redirection: None } (673 to 681)
+138: Let { variable_name: NodeId(132), ty: None, initializer: NodeId(137), is_mutable: false } (656 to 681)
+139: Variable (686 to 702) "bad_floor_divide"
+140: Int (705 to 706) "5"
+141: FloorDiv (707 to 709)
+142: String (710 to 715) ""two""
+143: BinaryOp { lhs: NodeId(140), op: NodeId(141), rhs: NodeId(142) } (705 to 715)
+144: PipeElement { expr: NodeId(143), redirection: None } (705 to 715)
+145: Let { variable_name: NodeId(139), ty: None, initializer: NodeId(144), is_mutable: false } (682 to 715)
+146: Variable (720 to 730) "bad_modulo"
+147: False (733 to 738)
+148: Modulo (739 to 742)
+149: Int (743 to 744) "2"
+150: BinaryOp { lhs: NodeId(147), op: NodeId(148), rhs: NodeId(149) } (733 to 744)
+151: PipeElement { expr: NodeId(150), redirection: None } (733 to 744)
+152: Let { variable_name: NodeId(146), ty: None, initializer: NodeId(151), is_mutable: false } (716 to 744)
+153: Variable (749 to 758) "bad_power"
+154: Int (761 to 762) "2"
+155: Pow (763 to 765)
+156: String (766 to 773) ""three""
+157: BinaryOp { lhs: NodeId(154), op: NodeId(155), rhs: NodeId(156) } (761 to 773)
+158: PipeElement { expr: NodeId(157), redirection: None } (761 to 773)
+159: Let { variable_name: NodeId(153), ty: None, initializer: NodeId(158), is_mutable: false } (745 to 773)
+160: Variable (778 to 789) "bad_boolean"
+161: Int (792 to 793) "1"
+162: And (794 to 797)
+163: True (798 to 802)
+164: BinaryOp { lhs: NodeId(161), op: NodeId(162), rhs: NodeId(163) } (792 to 802)
+165: PipeElement { expr: NodeId(164), redirection: None } (792 to 802)
+166: Let { variable_name: NodeId(160), ty: None, initializer: NodeId(165), is_mutable: false } (774 to 802)
+167: Variable (807 to 821) "bad_membership"
+168: String (824 to 829) ""two""
+169: In (830 to 832)
+170: Int (834 to 835) "1"
+171: Int (837 to 838) "2"
+172: Int (840 to 841) "3"
+173: List(ListId(3)) (833 to 841) - sub_nodes: 170,171,172
+174: BinaryOp { lhs: NodeId(168), op: NodeId(169), rhs: NodeId(173) } (824 to 841)
+175: PipeElement { expr: NodeId(174), redirection: None } (824 to 842)
+176: Let { variable_name: NodeId(167), ty: None, initializer: NodeId(175), is_mutable: false } (803 to 842)
+177: Variable (847 to 861) "bad_comparison"
+178: Int (864 to 865) "1"
+179: LessThan (866 to 867)
+180: String (868 to 873) ""two""
+181: BinaryOp { lhs: NodeId(178), op: NodeId(179), rhs: NodeId(180) } (864 to 873)
+182: PipeElement { expr: NodeId(181), redirection: None } (864 to 873)
+183: Let { variable_name: NodeId(177), ty: None, initializer: NodeId(182), is_mutable: false } (843 to 873)
+184: Variable (878 to 887) "bad_regex"
+185: String (890 to 899) ""nushell""
+186: RegexMatch (900 to 902)
+187: Int (903 to 905) "42"
+188: BinaryOp { lhs: NodeId(185), op: NodeId(186), rhs: NodeId(187) } (890 to 905)
+189: PipeElement { expr: NodeId(188), redirection: None } (890 to 905)
+190: Let { variable_name: NodeId(184), ty: None, initializer: NodeId(189), is_mutable: false } (874 to 905)
+191: Variable (910 to 920) "bad_append"
+192: Int (924 to 925) "1"
+193: Int (927 to 928) "2"
+194: List(ListId(4)) (923 to 928) - sub_nodes: 192,193
+195: Append (930 to 932)
+196: String (933 to 940) ""three""
+197: BinaryOp { lhs: NodeId(194), op: NodeId(195), rhs: NodeId(196) } (923 to 940)
+198: PipeElement { expr: NodeId(197), redirection: None } (923 to 940)
+199: Let { variable_name: NodeId(191), ty: None, initializer: NodeId(198), is_mutable: false } (906 to 940)
+200: Block(BlockId(0)) (0 to 941) - sub_nodes: 6,13,...,190,199
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(200)
+  variables: [ appended: NodeId(101), bad_add: NodeId(111), bad_append: NodeId(191), bad_boolean: NodeId(160), bad_comparison: NodeId(177), bad_divide: NodeId(132), bad_floor_divide: NodeId(139), bad_membership: NodeId(167), bad_modulo: NodeId(146), bad_multiply: NodeId(125), bad_power: NodeId(153), bad_regex: NodeId(184), bad_subtract: NodeId(118), boolean_result: NodeId(77), comparison: NodeId(63), difference: NodeId(14), equality: NodeId(70), float_sum: NodeId(7), floor_quotient: NodeId(35), int_sum: NodeId(0), membership: NodeId(84), power: NodeId(49), product: NodeId(21), quotient: NodeId(28), regex_result: NodeId(94), remainder: NodeId(42), string_sum: NodeId(56) ]
+==== TYPES ====
+0: int
+1: int
+2: forbidden
+3: int
+4: int
+5: int
+6: ()
+7: float
+8: int
+9: forbidden
+10: float
+11: float
+12: float
+13: ()
+14: int
+15: int
+16: forbidden
+17: int
+18: int
+19: int
+20: ()
+21: int
+22: int
+23: forbidden
+24: int
+25: int
+26: int
+27: ()
+28: float
+29: int
+30: forbidden
+31: int
+32: float
+33: float
+34: ()
+35: int
+36: int
+37: forbidden
+38: int
+39: int
+40: int
+41: ()
+42: int
+43: int
+44: forbidden
+45: int
+46: int
+47: int
+48: ()
+49: int
+50: int
+51: forbidden
+52: int
+53: int
+54: int
+55: ()
+56: string
+57: string
+58: forbidden
+59: string
+60: string
+61: string
+62: ()
+63: bool
+64: int
+65: forbidden
+66: float
+67: bool
+68: bool
+69: ()
+70: bool
+71: int
+72: forbidden
+73: float
+74: bool
+75: bool
+76: ()
+77: bool
+78: bool
+79: forbidden
+80: bool
+81: bool
+82: bool
+83: ()
+84: bool
+85: int
+86: forbidden
+87: int
+88: int
+89: int
+90: list<int>
+91: bool
+92: bool
+93: ()
+94: bool
+95: string
+96: forbidden
+97: string
+98: bool
+99: bool
+100: ()
+101: oneof<list<float>, list<int>>
+102: int
+103: int
+104: list<int>
+105: forbidden
+106: float
+107: list<float>
+108: oneof<list<float>, list<int>>
+109: oneof<list<float>, list<int>>
+110: ()
+111: string
+112: string
+113: forbidden
+114: int
+115: string
+116: string
+117: ()
+118: number
+119: string
+120: forbidden
+121: int
+122: number
+123: number
+124: ()
+125: number
+126: string
+127: forbidden
+128: int
+129: number
+130: number
+131: ()
+132: float
+133: bool
+134: forbidden
+135: int
+136: float
+137: float
+138: ()
+139: number
+140: int
+141: forbidden
+142: string
+143: number
+144: number
+145: ()
+146: number
+147: bool
+148: forbidden
+149: int
+150: number
+151: number
+152: ()
+153: number
+154: int
+155: forbidden
+156: string
+157: number
+158: number
+159: ()
+160: bool
+161: int
+162: forbidden
+163: bool
+164: bool
+165: bool
+166: ()
+167: bool
+168: string
+169: forbidden
+170: int
+171: int
+172: int
+173: list<int>
+174: bool
+175: bool
+176: ()
+177: bool
+178: int
+179: forbidden
+180: string
+181: bool
+182: bool
+183: ()
+184: bool
+185: string
+186: forbidden
+187: int
+188: bool
+189: bool
+190: ()
+191: error
+192: int
+193: int
+194: list<int>
+195: error
+196: string
+197: error
+198: error
+199: ()
+200: ()
+==== TYPE ERRORS ====
+Error (NodeId 114): Expected string, got int
+Error (NodeId 119): Expected number, got string
+Error (NodeId 126): Expected number, got string
+Error (NodeId 133): Expected number, got bool
+Error (NodeId 142): Expected number, got string
+Error (NodeId 147): Expected number, got bool
+Error (NodeId 156): Expected number, got string
+Error (NodeId 161): Expected bool, got int
+Error (NodeId 168): Expected int, got string
+Error (NodeId 180): Expected number, got string
+Error (NodeId 187): Expected string, got int
+Error (NodeId 196): Expected list<int> <: '1 <: list<top>, got string
+Error (NodeId 195): type mismatch: unsupported append between list<int> and string

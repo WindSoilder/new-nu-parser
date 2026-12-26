@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/if_.nu
 ---
@@ -54,7 +55,30 @@ input_file: tests/if_.nu
 19: int
 20: int
 ==== IR ====
-register_count: 0
+register_count: 5
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 3): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } not suported yet
+0: LoadLiteral { dst: RegId(0), lit: Int(123) }
+1: Collect { src_dst: RegId(0) }
+2: StoreVariable { var_id: VarId(5), src: RegId(0) }
+3: LoadLiteral { dst: RegId(0), lit: Empty }
+4: Drain { src: RegId(0) }
+5: LoadVariable { dst: RegId(1), var_id: VarId(5), preserve_origin: false }
+6: Collect { src_dst: RegId(1) }
+7: LoadLiteral { dst: RegId(2), lit: Int(100) }
+8: Collect { src_dst: RegId(2) }
+9: BinaryOp { lhs_dst: RegId(1), op: Comparison(LessThan), rhs: RegId(2) }
+10: Collect { src_dst: RegId(1) }
+11: BranchIf { cond: RegId(1), index: 23 }
+12: LoadVariable { dst: RegId(3), var_id: VarId(5), preserve_origin: false }
+13: Collect { src_dst: RegId(3) }
+14: LoadLiteral { dst: RegId(4), lit: Int(200) }
+15: Collect { src_dst: RegId(4) }
+16: BinaryOp { lhs_dst: RegId(3), op: Comparison(GreaterThan), rhs: RegId(4) }
+17: Collect { src_dst: RegId(3) }
+18: BranchIf { cond: RegId(3), index: 21 }
+19: LoadLiteral { dst: RegId(0), lit: Int(7) }
+20: Jump { index: 22 }
+21: LoadLiteral { dst: RegId(0), lit: Int(6) }
+22: Jump { index: 24 }
+23: LoadLiteral { dst: RegId(0), lit: Int(5) }
+24: Return { src: RegId(0) }

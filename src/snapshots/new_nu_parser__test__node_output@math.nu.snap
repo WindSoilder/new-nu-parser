@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/math.nu
 ---
@@ -21,6 +22,8 @@ input_file: tests/math.nu
 register_count: 2
 file_count: 0
 0: LoadLiteral { dst: RegId(0), lit: Int(3) }
-1: LoadLiteral { dst: RegId(1), lit: Int(4) }
-2: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(1) }
-3: Return { src: RegId(0) }
+1: Collect { src_dst: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: Int(4) }
+3: Collect { src_dst: RegId(1) }
+4: BinaryOp { lhs_dst: RegId(0), op: Math(Add), rhs: RegId(1) }
+5: Return { src: RegId(0) }

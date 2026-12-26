@@ -1,0 +1,326 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_pipelines.nu
+---
+==== COMPILER ====
+0: Name (4 to 17) "int-to-string"
+1: Params(ParamsId(0)) (18 to 20) - sub_nodes is empty
+2: Name (23 to 26) "int"
+3: Type { name: NodeId(2), args: None, optional: false } (23 to 26)
+4: Name (30 to 36) "string"
+5: Type { name: NodeId(4), args: None, optional: false } (30 to 36)
+6: InOutType(NodeId(3), NodeId(5)) (23 to 37)
+7: InOutTypes(InOutTypesId(0)) (23 to 37) - sub_nodes: 6
+8: String (41 to 52) ""converted""
+9: Block(BlockId(0)) (37 to 54) - sub_nodes: 8
+10: Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(1), in_out_types: Some(NodeId(7)), block: NodeId(9), env: false, wrapped: false } (0 to 54)
+11: Name (60 to 70) "overloaded"
+12: Params(ParamsId(1)) (71 to 73) - sub_nodes is empty
+13: Name (77 to 80) "int"
+14: Type { name: NodeId(13), args: None, optional: false } (77 to 80)
+15: Name (84 to 90) "string"
+16: Type { name: NodeId(15), args: None, optional: false } (84 to 90)
+17: InOutType(NodeId(14), NodeId(16)) (77 to 90)
+18: Name (92 to 98) "string"
+19: Type { name: NodeId(18), args: None, optional: false } (92 to 98)
+20: Name (102 to 105) "int"
+21: Type { name: NodeId(20), args: None, optional: false } (102 to 105)
+22: InOutType(NodeId(19), NodeId(21)) (92 to 105)
+23: InOutTypes(InOutTypesId(1)) (76 to 107) - sub_nodes: 17,22
+24: True (114 to 118)
+25: Int (121 to 122) "1"
+26: Block(BlockId(1)) (119 to 125) - sub_nodes: 25
+27: String (132 to 142) ""ordinary""
+28: Block(BlockId(2)) (130 to 144) - sub_nodes: 27
+29: If { condition: NodeId(24), then_block: NodeId(26), else_block: Some(NodeId(28)) } (111 to 144)
+30: Block(BlockId(3)) (107 to 146) - sub_nodes: 29
+31: Def { attributes: None, name: NodeId(11), type_params: None, params: NodeId(12), in_out_types: Some(NodeId(23)), block: NodeId(30), env: false, wrapped: false } (56 to 146)
+32: Name (152 to 165) "record-to-int"
+33: Params(ParamsId(2)) (166 to 168) - sub_nodes is empty
+34: Name (171 to 177) "record"
+35: Name (178 to 183) "value"
+36: Name (185 to 188) "int"
+37: Type { name: NodeId(36), args: None, optional: false } (185 to 188)
+38: PosParam { name: NodeId(35), ty: Some(NodeId(37)), custom_completion: None, default: None, is_optional: false } (178 to 188)
+39: Params(ParamsId(3)) (177 to 189) - sub_nodes: 38
+40: RecordType { fields: NodeId(39), optional: false } (171 to 190)
+41: Name (193 to 196) "int"
+42: Type { name: NodeId(41), args: None, optional: false } (193 to 196)
+43: InOutType(NodeId(40), NodeId(42)) (171 to 197)
+44: InOutTypes(InOutTypesId(2)) (171 to 197) - sub_nodes: 43
+45: Int (201 to 202) "1"
+46: Block(BlockId(4)) (197 to 204) - sub_nodes: 45
+47: Def { attributes: None, name: NodeId(32), type_params: None, params: NodeId(33), in_out_types: Some(NodeId(44)), block: NodeId(46), env: false, wrapped: false } (148 to 204)
+48: Name (210 to 224) "string-to-bool"
+49: Params(ParamsId(4)) (225 to 227) - sub_nodes is empty
+50: Name (230 to 236) "string"
+51: Type { name: NodeId(50), args: None, optional: false } (230 to 236)
+52: Name (240 to 244) "bool"
+53: Type { name: NodeId(52), args: None, optional: false } (240 to 244)
+54: InOutType(NodeId(51), NodeId(53)) (230 to 245)
+55: InOutTypes(InOutTypesId(3)) (230 to 245) - sub_nodes: 54
+56: True (249 to 253)
+57: Block(BlockId(5)) (245 to 255) - sub_nodes: 56
+58: Def { attributes: None, name: NodeId(48), type_params: None, params: NodeId(49), in_out_types: Some(NodeId(55)), block: NodeId(57), env: false, wrapped: false } (206 to 255)
+59: Variable (321 to 334) "string_output"
+60: Name (336 to 342) "string"
+61: Type { name: NodeId(60), args: None, optional: false } (336 to 342)
+62: Int (345 to 346) "1"
+63: PipeElement { expr: NodeId(62), redirection: None } (345 to 347)
+64: Pipe (347 to 348)
+65: Name (349 to 362) "int-to-string"
+66: Call(CallId(0)) (349 to 362) - sub_nodes: 65
+67: PipeElement { expr: NodeId(66), redirection: None } (349 to 362)
+68: Pipeline(PipelineId(0)) (345 to 362) - sub_nodes: 63,67
+69: Let { variable_name: NodeId(59), ty: Some(NodeId(61)), initializer: NodeId(68), is_mutable: false } (317 to 362)
+70: Variable (367 to 384) "overloaded_string"
+71: Name (386 to 392) "string"
+72: Type { name: NodeId(71), args: None, optional: false } (386 to 392)
+73: Int (395 to 396) "1"
+74: PipeElement { expr: NodeId(73), redirection: None } (395 to 397)
+75: Pipe (397 to 398)
+76: Name (399 to 409) "overloaded"
+77: Call(CallId(1)) (399 to 409) - sub_nodes: 76
+78: PipeElement { expr: NodeId(77), redirection: None } (399 to 409)
+79: Pipeline(PipelineId(1)) (395 to 409) - sub_nodes: 74,78
+80: Let { variable_name: NodeId(70), ty: Some(NodeId(72)), initializer: NodeId(79), is_mutable: false } (363 to 409)
+81: Variable (414 to 428) "overloaded_int"
+82: Name (430 to 433) "int"
+83: Type { name: NodeId(82), args: None, optional: false } (430 to 433)
+84: String (436 to 442) ""text""
+85: PipeElement { expr: NodeId(84), redirection: None } (436 to 443)
+86: Pipe (443 to 444)
+87: Name (445 to 455) "overloaded"
+88: Call(CallId(2)) (445 to 455) - sub_nodes: 87
+89: PipeElement { expr: NodeId(88), redirection: None } (445 to 455)
+90: Pipeline(PipelineId(2)) (436 to 455) - sub_nodes: 85,89
+91: Let { variable_name: NodeId(81), ty: Some(NodeId(83)), initializer: NodeId(90), is_mutable: false } (410 to 455)
+92: Variable (460 to 473) "record_output"
+93: Name (475 to 478) "int"
+94: Type { name: NodeId(93), args: None, optional: false } (475 to 478)
+95: String (482 to 487) "value"
+96: Int (489 to 490) "1"
+97: Record(RecordId(0)) (481 to 492) - sub_nodes: pairs: 95: 96
+98: PipeElement { expr: NodeId(97), redirection: None } (481 to 492)
+99: Pipe (492 to 493)
+100: Name (494 to 507) "record-to-int"
+101: Call(CallId(3)) (494 to 507) - sub_nodes: 100
+102: PipeElement { expr: NodeId(101), redirection: None } (494 to 507)
+103: Pipeline(PipelineId(3)) (481 to 507) - sub_nodes: 98,102
+104: Let { variable_name: NodeId(92), ty: Some(NodeId(94)), initializer: NodeId(103), is_mutable: false } (456 to 507)
+105: Variable (573 to 582) "bad_input"
+106: String (585 to 597) ""not an int""
+107: PipeElement { expr: NodeId(106), redirection: None } (585 to 598)
+108: Pipe (598 to 599)
+109: Name (600 to 613) "int-to-string"
+110: Call(CallId(4)) (600 to 613) - sub_nodes: 109
+111: PipeElement { expr: NodeId(110), redirection: None } (600 to 613)
+112: Pipeline(PipelineId(4)) (585 to 613) - sub_nodes: 107,111
+113: Let { variable_name: NodeId(105), ty: None, initializer: NodeId(112), is_mutable: false } (569 to 613)
+114: Variable (674 to 685) "no_overload"
+115: True (688 to 692)
+116: PipeElement { expr: NodeId(115), redirection: None } (688 to 693)
+117: Pipe (693 to 694)
+118: Name (695 to 705) "overloaded"
+119: Call(CallId(5)) (695 to 705) - sub_nodes: 118
+120: PipeElement { expr: NodeId(119), redirection: None } (695 to 705)
+121: Pipeline(PipelineId(5)) (688 to 705) - sub_nodes: 116,120
+122: Let { variable_name: NodeId(114), ty: None, initializer: NodeId(121), is_mutable: false } (670 to 705)
+123: Variable (797 to 810) "missing_input"
+124: Name (813 to 826) "int-to-string"
+125: Call(CallId(6)) (813 to 826) - sub_nodes: 124
+126: PipeElement { expr: NodeId(125), redirection: None } (813 to 826)
+127: Let { variable_name: NodeId(123), ty: None, initializer: NodeId(126), is_mutable: false } (793 to 826)
+128: Variable (897 to 915) "wrong_record_input"
+129: String (919 to 924) "value"
+130: String (926 to 931) ""one""
+131: Record(RecordId(1)) (918 to 933) - sub_nodes: pairs: 129: 130
+132: PipeElement { expr: NodeId(131), redirection: None } (918 to 933)
+133: Pipe (933 to 934)
+134: Name (935 to 948) "record-to-int"
+135: Call(CallId(7)) (935 to 948) - sub_nodes: 134
+136: PipeElement { expr: NodeId(135), redirection: None } (935 to 948)
+137: Pipeline(PipelineId(6)) (918 to 948) - sub_nodes: 132,136
+138: Let { variable_name: NodeId(128), ty: None, initializer: NodeId(137), is_mutable: false } (893 to 948)
+139: Name (1026 to 1036) "wrong-body"
+140: Params(ParamsId(5)) (1037 to 1039) - sub_nodes is empty
+141: Name (1042 to 1049) "nothing"
+142: Type { name: NodeId(141), args: None, optional: false } (1042 to 1049)
+143: Name (1053 to 1056) "int"
+144: Type { name: NodeId(143), args: None, optional: false } (1053 to 1056)
+145: InOutType(NodeId(142), NodeId(144)) (1042 to 1057)
+146: InOutTypes(InOutTypesId(4)) (1042 to 1057) - sub_nodes: 145
+147: String (1061 to 1073) ""not an int""
+148: Block(BlockId(6)) (1057 to 1075) - sub_nodes: 147
+149: Def { attributes: None, name: NodeId(139), type_params: None, params: NodeId(140), in_out_types: Some(NodeId(146)), block: NodeId(148), env: false, wrapped: false } (1022 to 1075)
+150: Block(BlockId(7)) (0 to 1076) - sub_nodes: 10,31,...,138,149
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(150)
+  variables: [ bad_input: NodeId(105), missing_input: NodeId(123), no_overload: NodeId(114), overloaded_int: NodeId(81), overloaded_string: NodeId(70), record_output: NodeId(92), string_output: NodeId(59), wrong_record_input: NodeId(128) ]
+      decls: [ int-to-string: NodeId(0), overloaded: NodeId(11), record-to-int: NodeId(32), string-to-bool: NodeId(48), wrong-body: NodeId(139) ]
+1: Frame Scope, node_id: NodeId(9) (empty)
+2: Frame Scope, node_id: NodeId(30) (empty)
+3: Frame Scope, node_id: NodeId(26) (empty)
+4: Frame Scope, node_id: NodeId(28) (empty)
+5: Frame Scope, node_id: NodeId(46) (empty)
+6: Frame Scope, node_id: NodeId(57) (empty)
+7: Frame Scope, node_id: NodeId(148) (empty)
+==== TYPES ====
+0: unknown
+1: forbidden
+2: unknown
+3: int
+4: unknown
+5: string
+6: unknown
+7: unknown
+8: string
+9: string
+10: ()
+11: unknown
+12: forbidden
+13: unknown
+14: int
+15: unknown
+16: string
+17: unknown
+18: unknown
+19: string
+20: unknown
+21: int
+22: unknown
+23: unknown
+24: bool
+25: int
+26: int
+27: string
+28: string
+29: oneof<int, string>
+30: oneof<int, string>
+31: ()
+32: unknown
+33: forbidden
+34: unknown
+35: unknown
+36: unknown
+37: int
+38: unknown
+39: unknown
+40: record<value: int>
+41: unknown
+42: int
+43: unknown
+44: unknown
+45: int
+46: int
+47: ()
+48: unknown
+49: forbidden
+50: unknown
+51: string
+52: unknown
+53: bool
+54: unknown
+55: unknown
+56: bool
+57: bool
+58: ()
+59: string
+60: unknown
+61: string
+62: int
+63: int
+64: unknown
+65: unknown
+66: string
+67: string
+68: string
+69: ()
+70: string
+71: unknown
+72: string
+73: int
+74: int
+75: unknown
+76: unknown
+77: oneof<int, string>
+78: oneof<int, string>
+79: oneof<int, string>
+80: ()
+81: int
+82: unknown
+83: int
+84: string
+85: string
+86: unknown
+87: unknown
+88: oneof<int, string>
+89: oneof<int, string>
+90: oneof<int, string>
+91: ()
+92: int
+93: unknown
+94: int
+95: unknown
+96: int
+97: record<value: int>
+98: record<value: int>
+99: unknown
+100: unknown
+101: int
+102: int
+103: int
+104: ()
+105: string
+106: string
+107: string
+108: unknown
+109: unknown
+110: string
+111: string
+112: string
+113: ()
+114: oneof<int, string>
+115: bool
+116: bool
+117: unknown
+118: unknown
+119: oneof<int, string>
+120: oneof<int, string>
+121: oneof<int, string>
+122: ()
+123: string
+124: unknown
+125: string
+126: string
+127: ()
+128: int
+129: unknown
+130: string
+131: record<value: string>
+132: record<value: string>
+133: unknown
+134: unknown
+135: int
+136: int
+137: int
+138: ()
+139: unknown
+140: forbidden
+141: unknown
+142: nothing
+143: unknown
+144: int
+145: unknown
+146: unknown
+147: string
+148: string
+149: ()
+150: ()
+==== TYPE ERRORS ====
+Error (NodeId 30): Block output type `oneof<int, string>` does not match any of the declared output types: `string, int`
+Error (NodeId 79): Expected string, got oneof<int, string>
+Error (NodeId 90): Expected int, got oneof<int, string>
+Error (NodeId 148): Block output type `string` does not match any of the declared output types: `int`

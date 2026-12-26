@@ -61,8 +61,12 @@ impl Declaration {
 
         for one_param in &params.nodes {
             match resolver.compiler.ast_nodes[one_param.get()] {
-                AstNode::PosParam { is_optional, .. } => {
-                    if is_optional {
+                AstNode::PosParam {
+                    is_optional,
+                    default,
+                    ..
+                } => {
+                    if is_optional || default.is_some() {
                         meet_optional = true;
                         optional.push(*one_param);
                     } else {

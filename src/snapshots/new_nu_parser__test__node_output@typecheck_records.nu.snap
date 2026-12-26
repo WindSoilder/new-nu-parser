@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/typecheck_records.nu
 ---
@@ -245,8 +246,3 @@ Error (NodeId 80): Expected record<age: int, name: string>, got record<name: str
 Error (NodeId 88): Expected record<age: int, name: string>, got record<age: int>
 Error (NodeId 98): Expected record<age: int, name: string>, got record<age: string, name: string>
 Error (NodeId 108): Expected record<email: string, name: string>, got record<email: int, name: string>
-==== IR ====
-register_count: 0
-file_count: 0
-==== IR ERRORS ====
-Error (NodeId 17): node Def { attributes: None, name: NodeId(0), type_params: None, params: NodeId(14), in_out_types: None, block: NodeId(16), env: false, wrapped: false } not suported yet

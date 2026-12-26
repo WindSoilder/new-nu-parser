@@ -1,0 +1,67 @@
+---
+source: src/test.rs
+assertion_line: 112
+expression: evaluate_example(path)
+input_file: tests/typecheck_ranges.nu
+---
+==== COMPILER ====
+0: Variable (38 to 45) "bounded"
+1: Int (48 to 49) "1"
+2: Int (51 to 53) "10"
+3: Range { lhs: NodeId(1), rhs: NodeId(2) } (48 to 53)
+4: PipeElement { expr: NodeId(3), redirection: None } (48 to 53)
+5: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(4), is_mutable: false } (34 to 53)
+6: Variable (58 to 63) "start"
+7: Int (66 to 67) "1"
+8: PipeElement { expr: NodeId(7), redirection: None } (66 to 67)
+9: Let { variable_name: NodeId(6), ty: None, initializer: NodeId(8), is_mutable: false } (54 to 67)
+10: Variable (72 to 75) "end"
+11: Int (78 to 80) "10"
+12: PipeElement { expr: NodeId(11), redirection: None } (78 to 80)
+13: Let { variable_name: NodeId(10), ty: None, initializer: NodeId(12), is_mutable: false } (68 to 80)
+14: Variable (85 to 101) "variable_bounded"
+15: Variable (104 to 110) "$start"
+16: Variable (112 to 116) "$end"
+17: Range { lhs: NodeId(15), rhs: NodeId(16) } (104 to 116)
+18: PipeElement { expr: NodeId(17), redirection: None } (104 to 116)
+19: Let { variable_name: NodeId(14), ty: None, initializer: NodeId(18), is_mutable: false } (81 to 116)
+20: Variable (173 to 182) "bad_start"
+21: String (185 to 190) ""one""
+22: Int (192 to 194) "10"
+23: Range { lhs: NodeId(21), rhs: NodeId(22) } (185 to 194)
+24: PipeElement { expr: NodeId(23), redirection: None } (185 to 194)
+25: Let { variable_name: NodeId(20), ty: None, initializer: NodeId(24), is_mutable: false } (169 to 194)
+26: Block(BlockId(0)) (0 to 195) - sub_nodes: 5,9,13,19,25
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(26)
+  variables: [ bad_start: NodeId(20), bounded: NodeId(0), end: NodeId(10), start: NodeId(6), variable_bounded: NodeId(14) ]
+==== TYPES ====
+0: range<int>
+1: int
+2: int
+3: range<int>
+4: range<int>
+5: ()
+6: int
+7: int
+8: int
+9: ()
+10: int
+11: int
+12: int
+13: ()
+14: range<int>
+15: int
+16: int
+17: range<int>
+18: range<int>
+19: ()
+20: range<number>
+21: string
+22: int
+23: range<number>
+24: range<number>
+25: ()
+26: ()
+==== TYPE ERRORS ====
+Error (NodeId 21): Expected number, got string

@@ -1,5 +1,6 @@
 ---
 source: src/test.rs
+assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/table2.nu
 ---
@@ -13,7 +14,7 @@ input_file: tests/table2.nu
 6: Int (31 to 32) "3"
 7: Int (34 to 35) "4"
 8: List(ListId(2)) (30 to 35) - sub_nodes: 6,7
-9: Table(TableId(0)) (0 to 37) - sub_nodes: header: 2, rows: 5,8
+9: Table(TableId(0)) (0 to 37) - sub_nodes: header: 2, rows: [3,4],[6,7]
 10: Block(BlockId(0)) (0 to 38) - sub_nodes: 9
 ==== SCOPE ====
 0: Frame Scope, node_id: NodeId(10) (empty)
@@ -21,19 +22,40 @@ input_file: tests/table2.nu
 0: unknown
 1: unknown
 2: unknown
-3: unknown
-4: unknown
+3: int
+4: int
 5: unknown
-6: unknown
-7: unknown
+6: int
+7: int
 8: unknown
-9: error
-10: error
-==== TYPE ERRORS ====
-Error (NodeId 9): Expected an expression to typecheck, got 'Table(TableId(0))'
+9: table<a: int, b: int>
+10: table<a: int, b: int>
 ==== IR ====
-register_count: 0
+register_count: 13
 file_count: 0
-==== IR ERRORS ====
-Error (NodeId 9): node Table(TableId(0)) not suported yet
-
+0: LoadLiteral { dst: RegId(0), lit: List { capacity: 2 } }
+1: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 1 }) }
+2: Collect { src_dst: RegId(1) }
+3: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 1, len: 1 }) }
+4: Collect { src_dst: RegId(2) }
+5: LoadLiteral { dst: RegId(3), lit: Record { capacity: 2 } }
+6: Clone { dst: RegId(4), src: RegId(1) }
+7: LoadLiteral { dst: RegId(5), lit: Int(1) }
+8: Collect { src_dst: RegId(5) }
+9: RecordInsert { src_dst: RegId(3), key: RegId(4), val: RegId(5) }
+10: Clone { dst: RegId(6), src: RegId(2) }
+11: LoadLiteral { dst: RegId(7), lit: Int(2) }
+12: Collect { src_dst: RegId(7) }
+13: RecordInsert { src_dst: RegId(3), key: RegId(6), val: RegId(7) }
+14: ListPush { src_dst: RegId(0), item: RegId(3) }
+15: LoadLiteral { dst: RegId(8), lit: Record { capacity: 2 } }
+16: Clone { dst: RegId(9), src: RegId(1) }
+17: LoadLiteral { dst: RegId(10), lit: Int(3) }
+18: Collect { src_dst: RegId(10) }
+19: RecordInsert { src_dst: RegId(8), key: RegId(9), val: RegId(10) }
+20: Clone { dst: RegId(11), src: RegId(2) }
+21: LoadLiteral { dst: RegId(12), lit: Int(4) }
+22: Collect { src_dst: RegId(12) }
+23: RecordInsert { src_dst: RegId(8), key: RegId(11), val: RegId(12) }
+24: ListPush { src_dst: RegId(0), item: RegId(8) }
+25: Return { src: RegId(0) }
