@@ -17,12 +17,14 @@ nu-engine = { path = "../nushell/crates/nu-engine", version = "0.118.1" }
 nu-derive-value = { path = "../nushell/crates/nu-derive-value", version = "0.118.1" }
 nu-utils = { path = "../nushell/crates/nu-utils", version = "0.118.1" }
 serde = { version = "1.0", features = ["derive"] }
+reedline = { version = "0.54.0", optional = true }
 
 [profile.profiling]
 inherits = "release"
 debug = true
 
 [features]
+reedline = ["dep:reedline"]
 # By default, profiling is disabled. Enable it by the "profile" feature
 tracy = [
     "tracy-client/enable",
@@ -43,3 +45,7 @@ nu-parser = { path = "../nushell/crates/nu-parser", version = "0.118.1" }
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[[example]]
+name = "completion_editor"
+required-features = ["reedline"]

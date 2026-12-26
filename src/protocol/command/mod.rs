@@ -10,7 +10,8 @@ use prelude::*;
 pub use def::Def;
 pub use use_::Use;
 
-pub trait Command: CommandClone {
+/// Frontend command metadata can be shared with editor completion snapshots.
+pub trait Command: CommandClone + Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> &str {
         ""

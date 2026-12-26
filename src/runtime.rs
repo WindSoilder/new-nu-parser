@@ -148,6 +148,17 @@ pub fn compile(
     root: NodeId,
     working_set: &mut StateWorkingSet<'_>,
 ) -> Result<BlockId, Vec<SourceError>> {
+    compile_with_bindings(compiler, root, working_set).map(|(block, _)| block)
+}
+
+/// Register a submission and return the explicit local-to-runtime ID mapping.
+/// Hosts can retain this mapping for completion metadata after merging the
+/// working-set delta; local IDs must never be treated as engine IDs.
+pub fn compile_with_bindings(
+    compiler: &Compiler,
+    root: NodeId,
+    working_set: &mut StateWorkingSet<'_>,
+) -> Result<(BlockId, RuntimeBindings), Vec<SourceError>> {
     if !compiler.errors.is_empty() {
         return Err(compiler.errors.clone());
     }
@@ -180,7 +191,7 @@ pub fn compile(
     block.ir_block = Some(ir);
     block.span = span;
     block.scope_bindings = definitions::scope_bindings(compiler, &bindings, root);
-    Ok(working_set.add_block(Arc::new(block)))
+    Ok((working_set.add_block(Arc::new(block)), bindings))
 }
 
 /// Convert complete local type arenas into conservative public runtime types.

@@ -100,6 +100,62 @@ fn independent_upstream_parser_agrees_on_values_streams_errors_and_effects() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn quoted_and_path_external_heads_execute_as_one_word() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = std::env::temp_dir().join(format!(
+        "new-nu-external-head-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("safe tool");
+    std::fs::write(&path, "#!/bin/sh\nprintf 'external-head-ok'\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let quoted = format!("^'{}'", path.display());
+    let result = execute(&quoted, false, runtime::default_context());
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(result.unwrap().as_str(), Ok("external-head-ok"));
+    assert_eq!(
+        execute(
+            "^/bin/sh -c 'printf path-head-ok'",
+            false,
+            runtime::default_context()
+        )
+        .unwrap()
+        .as_str(),
+        Ok("path-head-ok")
+    );
+}
+
+#[test]
+fn bare_path_arguments_remain_single_values_after_command_resolution() {
+    assert_eq!(
+        execute(
+            "def echo-path [path: string] { $path }; echo-path file-123.txt",
+            false,
+            runtime::default_context(),
+        )
+        .unwrap()
+        .as_str(),
+        Ok("file-123.txt")
+    );
+    assert_eq!(
+        execute(
+            "def text [] { 'inside' }; $\"(text)\"",
+            false,
+            runtime::default_context(),
+        )
+        .unwrap()
+        .as_str(),
+        Ok("inside")
+    );
+}
+
 #[test]
 fn file_targets_are_literals_and_side_effects_match_upstream() {
     let directory =

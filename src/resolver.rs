@@ -750,18 +750,10 @@ impl<'a> Resolver<'a> {
         caret: bool,
         aliases: &mut Vec<DeclId>,
     ) {
-        let max_name_parts = parts
-            .iter()
-            .take_while(|p| matches!(self.compiler.get_node(**p), AstNode::Name))
-            .count();
         let mut head_parts = 1;
         if !caret {
-            for n in (0..max_name_parts).rev() {
-                let name = parts[..=n]
-                    .iter()
-                    .map(|p| self.compiler.node_as_str(*p))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            for (length, name) in command_head_candidates(self.compiler, parts) {
+                let n = length - 1;
                 let resolution = if let Some(decl_name) = self.find_decl(name.as_bytes()) {
                     let id = self.decl_resolution[&decl_name];
                     let declaration = self.decl_nodes[id.get()];
@@ -1628,6 +1620,32 @@ impl<'a> Resolver<'a> {
 
         None
     }
+}
+
+/// Command names are the longest matching prefix of consecutive local Name
+/// nodes. Completion shares the resolver's head ordering, including multiword
+/// names, without running strict argument validation on unfinished input.
+pub(crate) fn command_head_candidates(
+    compiler: &Compiler,
+    parts: &[NodeId],
+) -> Vec<(usize, String)> {
+    let length = parts
+        .iter()
+        .take_while(|&&node| matches!(compiler.get_node(node), AstNode::Name))
+        .count();
+    (1..=length)
+        .rev()
+        .map(|length| {
+            (
+                length,
+                parts[..length]
+                    .iter()
+                    .map(|&node| compiler.node_as_str(node))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
+        .collect()
 }
 
 fn trim_var_name(name: &[u8]) -> &[u8] {

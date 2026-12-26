@@ -67,6 +67,108 @@ For separate registration and execution, call `runtime::compile` with a
 `Compiler::with_engine`. Local variable, declaration, and block IDs are mapped
 to engine IDs during registration; compiler sources receive engine spans.
 
+## REPL completion
+
+The library can analyze unfinished editor buffers and return completions without
+executing the edited command or publishing speculative definitions. Completion
+syntax comes exclusively from this parser's `AstNode`/`NodeId` arenas; signatures,
+bindings, inferred types, and already computed session values supply metadata.
+It does not call the upstream parser or inspect upstream expression trees.
+
+```rust
+use new_nu_parser::{
+    completions::{CompletionRequest, CompletionSession, complete}, runtime,
+};
+use nu_protocol::engine::Stack;
+
+let engine = runtime::default_context();
+let stack = Stack::new();
+let session = CompletionSession::from_engine(&engine, &stack).expect("valid cwd");
+let line = "str jo";
+let candidates = complete(CompletionRequest { line, cursor: line.len() }, &session);
+assert!(candidates.iter().any(|candidate| candidate.replacement == "join"));
+```
+
+Candidates include replacement text, a buffer-relative UTF-8 byte range, kind,
+description, and whitespace behavior. `CompletionCandidate::apply` applies an
+edit while preserving text outside its range. Matching uses the text before the
+cursor; an edit replaces the complete touched word or member segment, including
+when the cursor is in the middle. Existing quotes are preserved or safely
+replaced. Invalid cursor positions are clamped to a character boundary.
+
+Providers cover visible commands and multiword names, aliases, PATH executables,
+flags and their values, lexical/session variables, files, directories,
+redirection targets, static/builtin parameter hints, and known record/table
+members. Incomplete variables, quotes, member paths, pipelines, and redirections
+retain useful syntax. `analyze` also returns the recovered compiler, completion
+site, diagnostics, and a structured `InputCompleteness` status for multiline
+editing. Submitted code still needs strict parsing, resolution, and typechecking.
+
+The embedding host owns execution and persistent bindings. After strictly
+validating a submission, use `runtime::compile_with_bindings` to obtain its block
+and explicit local-to-runtime ID mappings, merge the successful working-set
+delta, and execute according to the host's policy. Call
+`session.record_submission(&compiler, &bindings, &engine, &stack)` to retain its
+top-level variables and alias metadata. On subsequent value/environment changes,
+call `session.refresh(&engine, &stack)` between prompts. This refresh includes
+cwd, PATH, environment, and known variable values and advances the session
+generation. A Tab request only reads the snapshot; it never merges editing state
+into the engine. Retained alias nodes keep their owning AST arenas, and local
+IDs are never interpreted as runtime IDs. The full submission flow is in
+[examples/completion_session.rs](examples/completion_session.rs):
+
+```sh
+cargo run --example completion_session
+```
+
+Registered parameter and command-wide custom completers run through the existing
+IR engine on an isolated stack snapshot. Only the selected completer runs; the
+edited command and arbitrary member/path targets do not. Custom completers may
+declare `token`, `place`, and `buffer` inputs. An empty list is an authoritative
+answer; `null` declines and permits the normal fallback. Use
+`complete_with_diagnostics` to retain nonfatal completer errors. Unsubmitted local
+completer definitions are limited to inspecting literal results. The custom
+context contains local AST-derived fields and is not a claim of full upstream
+completion protocol compatibility.
+
+The optional `reedline` feature supplies `ReedlineCompleter` and `AstValidator`.
+The editor example offers completion and multiline editing; it prints submitted
+buffers and leaves execution to the host:
+
+```sh
+cargo run --features reedline --example completion_editor
+```
+
+Module/overlay/export completion, terminal-taking interactive completers,
+configured external completers, fuzzy matching, background scheduling, and
+cross-request caching remain deferred. Session snapshots avoid replaying
+historical source, but filesystem/PATH scans and custom completers are currently
+synchronous. Measure a representative host workload before adding caching or
+background work. The reproducible latency example separates analysis from
+providers on nested/incomplete buffers and a session containing 1,000 commands
+and variables:
+
+```sh
+cargo run --release --example completion_bench -- 200
+```
+
+The example reports median and p95 microseconds per request and prints its build
+profile. It creates its own filesystem fixture and does not use the developer's
+PATH or change the working directory. Results are measurements of that process
+and machine, not a latency guarantee.
+
+A 200-sample **debug-profile** run in the Linux x86_64 development workspace
+produced this baseline (microseconds per request):
+
+| Workload | Analysis median | Providers median | Full request median | Full request p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Nested/incomplete buffer | 11.12 | 483.77 | 518.08 | 589.80 |
+| Command prefix | 4.16 | 955.06 | 975.54 | 1163.87 |
+| File argument | 4.66 | 1105.52 | 1133.59 | 1427.80 |
+
+These samples use the example's warm, isolated fixture. They measure latency,
+not allocations, release performance, or a host's terminal responsiveness.
+
 ## Current execution limits
 
 The backend lowers this parser's AST directly to `nu_protocol::ir::IrBlock`;

@@ -1,5 +1,5 @@
 use crate::compiler::{Compiler, RollbackPoint, Span};
-use crate::errors::{Severity, SourceError};
+use crate::errors::{InputCompleteness, Severity, SourceError};
 use crate::id::{
     AttributeId, BlockId, CallId, InOutTypesId, ListId, MatchId, NodeId, ParamsId, PipelineId,
     RecordId, StringInterpId, TableId, TypeArgsId,
@@ -11,6 +11,8 @@ use tracy_client::span;
 pub struct Parser {
     pub compiler: Compiler,
     tokens: Tokens,
+    editing: bool,
+    completeness: InputCompleteness,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +180,8 @@ impl Pipeline {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockContext {
     Parentheses,
+    /// Editing subexpressions inside a string interpolation.
+    Interpolation,
     /// This block is a whole block of code not wrapped in curlies (e.g., a file)
     Bare,
     /// This block is wrapped in curlies
@@ -242,6 +246,8 @@ pub enum AstNode {
         optional: bool,
     },
     Variable,
+    /// Non-code input retained by editing analysis; never produced by strict parsing.
+    Comment,
 
     // Booleans
     True,
@@ -465,7 +471,12 @@ impl AstNode {
 
 impl Parser {
     pub fn new(compiler: Compiler, tokens: Tokens) -> Self {
-        Self { compiler, tokens }
+        Self {
+            compiler,
+            tokens,
+            editing: false,
+            completeness: InputCompleteness::Complete,
+        }
     }
 
     fn position(&mut self) -> usize {
@@ -481,6 +492,24 @@ impl Parser {
         self.compiler.root = Some(self.block(BlockContext::Bare));
 
         self.compiler
+    }
+
+    /// Parse editing input, retaining recoverable structure and comment regions.
+    /// The resulting AST is for analysis; submitted code must be parsed strictly.
+    pub fn parse_for_editing(mut self) -> (Compiler, InputCompleteness) {
+        self.editing = true;
+        let comments: Vec<_> = self
+            .tokens
+            .comment_spans()
+            .into_iter()
+            .map(|span| self.create_node(AstNode::Comment, span.start, span.end))
+            .collect();
+        let root = self.block(BlockContext::Bare);
+        if let AstNode::Block(block) = self.compiler.ast_nodes[root.get()] {
+            self.compiler.blocks[block.get()].nodes.extend(comments);
+        }
+        self.compiler.root = Some(root);
+        (self.compiler, self.completeness)
     }
 
     // difference between expression and simple_expression:
@@ -821,7 +850,22 @@ impl Parser {
                     // replace it with empty string.
                     self.create_node(AstNode::String, span.start, span.start)
                 } else {
-                    let output = self.expression();
+                    let output = if self.editing {
+                        let nodes = self.statement_sequence(BlockContext::Interpolation);
+                        if nodes.len() == 1 {
+                            nodes[0]
+                        } else {
+                            self.compiler.blocks.push(Block::new(nodes));
+                            let end = self.position();
+                            self.create_node(
+                                AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                                span_start,
+                                end,
+                            )
+                        }
+                    } else {
+                        self.expression()
+                    };
                     self.string_interp_rparen();
                     output
                 }
@@ -832,6 +876,7 @@ impl Parser {
             Token::DoubleQuotedString => self.advance_node(AstNode::String, span),
             Token::SingleQuotedString => self.advance_node(AstNode::String, span),
             Token::RawString => self.advance_node(AstNode::RawString, span),
+            Token::BacktickBareword if self.editing => self.advance_node(AstNode::String, span),
             Token::Dollar => self.variable(),
             Token::DqStringInterpStart => self.string_interp(Token::DqStrInterpEnd),
             Token::SqStringInterpStart => self.string_interp(Token::SqStrInterpEnd),
@@ -895,17 +940,46 @@ impl Parser {
                 );
             } else if self.is_dot() {
                 // Member access
+                let dot_end = self.tokens.peek_span().end;
                 self.tokens.advance();
 
                 if self.is_horizontal_space() {
-                    self.error("missing path name");
-                    return expr;
+                    if self.editing {
+                        let field = self.create_node(AstNode::Garbage, dot_end, dot_end);
+                        self.error_on_node("missing path name", field);
+                        expr = self.create_node(
+                            AstNode::MemberAccess {
+                                target: expr,
+                                field,
+                            },
+                            span_start,
+                            dot_end,
+                        );
+                        return expr;
+                    } else {
+                        self.error("missing path name");
+                        return expr;
+                    }
                 }
 
                 let name = match self.tokens.peek() {
                     (Token::Int, span) => self.advance_node(AstNode::Int, span),
                     (Token::DoubleQuotedString | Token::SingleQuotedString, span) => {
                         self.advance_node(AstNode::String, span)
+                    }
+                    (
+                        Token::Eof
+                        | Token::RParen
+                        | Token::RCurly
+                        | Token::RSquare
+                        | Token::Semicolon
+                        | Token::Newline
+                        | Token::StrInterpRParen,
+                        span,
+                    ) if self.editing => {
+                        let missing = self.create_node(AstNode::Garbage, span.start, span.start);
+                        self.error_on_node("missing path name", missing);
+                        missing
                     }
                     _ => self.identifier(),
                 };
@@ -918,6 +992,16 @@ impl Parser {
                 let span_end = self.get_span_end(field_or_call);
 
                 match self.compiler.get_node_mut(field_or_call) {
+                    AstNode::Garbage if self.editing => {
+                        expr = self.create_node(
+                            AstNode::MemberAccess {
+                                target: expr,
+                                field: field_or_call,
+                            },
+                            span_start,
+                            span_end,
+                        );
+                    }
                     AstNode::Variable | AstNode::Name | AstNode::String | AstNode::Int => {
                         expr = self.create_node(
                             AstNode::MemberAccess {
@@ -962,6 +1046,8 @@ impl Parser {
                     if other == end_token {
                         self.tokens.advance();
                         break;
+                    } else if self.editing {
+                        parts.push(self.error("unexpected token in string interpolation"));
                     } else {
                         panic!(
                             "Should be StringInterpChunk or StringInterpLParen, got `{other:?}` there may be error during lexing"
@@ -990,7 +1076,13 @@ impl Parser {
                 self.tokens.advance();
                 self.create_node(AstNode::Variable, span_start, name_span.end)
             } else {
-                self.error("variable name must be a bareword")
+                if self.editing {
+                    let node = self.create_node(AstNode::Variable, span_start, span_start + 1);
+                    self.error_on_node("variable name must be a bareword", node);
+                    node
+                } else {
+                    self.error("variable name must be a bareword")
+                }
             }
         } else {
             self.error("expected variable starting with '$'")
@@ -1015,10 +1107,22 @@ impl Parser {
     }
 
     fn call_name(&mut self) -> Vec<NodeId> {
-        let mut parts = vec![self.identifier_allow_dash()];
-
-        while self.has_tokens() && self.is_name() && !self.is_newline() {
-            parts.push(self.identifier_allow_dash());
+        let mut parts = Vec::new();
+        loop {
+            let part = if self.is_name() {
+                // Bare call words can later be either multiword command names
+                // or positional values. Keep each shell word intact, including
+                // path punctuation and numeric suffixes, until resolution.
+                let word = self.argument();
+                self.compiler.ast_nodes[word.get()] = AstNode::Name;
+                word
+            } else {
+                self.identifier_allow_dash()
+            };
+            parts.push(part);
+            if !self.has_tokens() || !self.is_name() || self.is_newline() {
+                break;
+            }
         }
         parts
     }
@@ -1035,7 +1139,30 @@ impl Parser {
         } else {
             false
         };
-        let mut parts = self.call_name();
+        let mut parts = if has_caret {
+            // An external executable is one shell word, including a quoted name
+            // or a path. Reuse argument parsing so completion can insert those
+            // words without splitting the executable into separate arguments.
+            let token = self.tokens.peek_token();
+            let head = self.argument();
+            if matches!(token, Token::Bareword | Token::Int | Token::Float)
+                && matches!(
+                    self.compiler.get_node(head),
+                    AstNode::String
+                        | AstNode::Name
+                        | AstNode::Int
+                        | AstNode::Float
+                        | AstNode::True
+                        | AstNode::False
+                        | AstNode::Null
+                )
+            {
+                self.compiler.ast_nodes[head.get()] = AstNode::Name;
+            }
+            vec![head]
+        } else {
+            self.call_name()
+        };
 
         // Arguments.
         while self.has_tokens()
@@ -1046,6 +1173,11 @@ impl Parser {
             && !self.is_rparen()
             && !self.is_pipelike()
             && !self.is_redirection()
+            && !(self.editing && self.is_comment())
+            && !matches!(
+                self.tokens.peek_token(),
+                Token::StrInterpRParen | Token::DqStrInterpEnd | Token::SqStrInterpEnd
+            )
         {
             parts.push(self.argument());
         }
@@ -1093,9 +1225,16 @@ impl Parser {
                             | Token::RCurly
                             | Token::RSquare
                             | Token::Pipe
+                            | Token::ErrGreaterThanPipe
+                            | Token::OutErrGreaterThanPipe
                             | Token::LParen
                             | Token::LCurly
                             | Token::LSquare
+                            | Token::StrInterpLParen
+                            | Token::StrInterpRParen
+                            | Token::DqStrInterpEnd
+                            | Token::SqStrInterpEnd
+                            | Token::Comment
                             | Token::OutGreaterThan
                             | Token::OutGreaterGreaterThan
                             | Token::ErrGreaterThan
@@ -1140,6 +1279,34 @@ impl Parser {
         // may skip additional `=`
         if self.is_equals() {
             self.tokens.advance();
+            if self.editing {
+                let value = if self.has_tokens()
+                    && !self.is_newline()
+                    && !self.is_semicolon()
+                    && !self.is_rparen()
+                    && !self.is_rcurly()
+                    && !self.is_rsquare()
+                    && !self.is_pipelike()
+                    && !self.is_redirection()
+                    && !self.is_comment()
+                {
+                    self.argument()
+                } else {
+                    let end = self.position();
+                    let missing = self.create_node(AstNode::Garbage, end, end);
+                    self.error_on_node("missing flag value", missing);
+                    missing
+                };
+                let end = self.get_span_end(value);
+                return self.create_node(
+                    AstNode::NamedValue {
+                        name: result,
+                        value,
+                    },
+                    span_start,
+                    end,
+                );
+            }
         }
         result
     }
@@ -1161,6 +1328,34 @@ impl Parser {
         // may skip additional `=`
         if self.is_equals() {
             self.tokens.advance();
+            if self.editing {
+                let value = if self.has_tokens()
+                    && !self.is_newline()
+                    && !self.is_semicolon()
+                    && !self.is_rparen()
+                    && !self.is_rcurly()
+                    && !self.is_rsquare()
+                    && !self.is_pipelike()
+                    && !self.is_redirection()
+                    && !self.is_comment()
+                {
+                    self.argument()
+                } else {
+                    let end = self.position();
+                    let missing = self.create_node(AstNode::Garbage, end, end);
+                    self.error_on_node("missing flag value", missing);
+                    missing
+                };
+                let end = self.get_span_end(value);
+                return self.create_node(
+                    AstNode::NamedValue {
+                        name: result,
+                        value,
+                    },
+                    span_start,
+                    end,
+                );
+            }
         }
         result
     }
@@ -1184,7 +1379,16 @@ impl Parser {
                 self.tokens.advance();
             } else if self.is_semicolon() {
                 if items.len() != 1 {
-                    self.error("semicolon to create table should immediately follow headers");
+                    if self.editing {
+                        let span = self.tokens.peek_span();
+                        let node = self.create_node(AstNode::Garbage, span.start, span.end);
+                        self.error_on_node(
+                            "semicolon to create table should immediately follow headers",
+                            node,
+                        );
+                    } else {
+                        self.error("semicolon to create table should immediately follow headers");
+                    }
                 } else if !matches!(self.compiler.get_node(items[0]), AstNode::List(_)) {
                     self.error_on_node("tables require a list for their headers", items[0])
                 }
@@ -1203,6 +1407,17 @@ impl Parser {
             }
         }
 
+        if self.editing && self.is_eof() {
+            span_end = self.position();
+        }
+        if self.editing
+            && is_table
+            && !items
+                .first()
+                .is_some_and(|&id| matches!(self.compiler.get_node(id), AstNode::List(_)))
+        {
+            is_table = false;
+        }
         if is_table {
             let header = items.remove(0);
             let header_len = self.compiler.get_list(header).items.len();
@@ -1327,6 +1542,9 @@ impl Parser {
                 span_end,
             )
         } else {
+            if self.editing && self.is_eof() {
+                span_end = self.position();
+            }
             self.compiler.records.push(Record::new(items));
             self.create_node(
                 AstNode::Record(RecordId::new(self.compiler.records.len() - 1)),
@@ -1405,6 +1623,11 @@ impl Parser {
     pub fn identifier(&mut self) -> NodeId {
         match self.tokens.peek() {
             (Token::Bareword, span) => self.advance_node(AstNode::Name, span),
+            (Token::Eof, span) if self.editing => {
+                let missing = self.create_node(AstNode::Garbage, span.start, span.start);
+                self.error_on_node("expected: name", missing);
+                missing
+            }
             _ => self.error("expected: name"),
         }
     }
@@ -1417,6 +1640,9 @@ impl Parser {
         let span = self.tokens.peek_span();
         let (span_start, mut span_end) = (span.start, span.end);
         let (Token::Bareword, _) = self.tokens.peek() else {
+            if self.editing {
+                return self.identifier();
+            }
             return self.error("expected: name");
         };
         while self.has_tokens() && (self.is_name() || self.is_dash()) && !self.is_newline() {
@@ -2132,9 +2358,16 @@ impl Parser {
         let _span = span!();
         let span_start = self.position();
 
-        let code_body = self.statement_sequence(context);
+        let code_body = self.statement_sequence(context.clone());
         self.compiler.blocks.push(Block::new(code_body));
-        let span_end = self.position();
+        let span_end = if self.editing && context == BlockContext::Curlies {
+            self.tokens
+                .previous()
+                .filter(|(token, _)| *token == Token::RCurly)
+                .map_or_else(|| self.position(), |(_, span)| span.end)
+        } else {
+            self.position()
+        };
 
         self.create_node(
             AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
@@ -2145,15 +2378,19 @@ impl Parser {
 
     pub fn statement_sequence(&mut self, context: BlockContext) -> Vec<NodeId> {
         let mut code_body = vec![];
+        let mut closed = false;
 
         if let BlockContext::Curlies = context {
             self.lcurly();
         }
         while self.has_tokens() {
-            if self.is_rparen() && context == BlockContext::Parentheses {
+            if (self.is_rparen() && context == BlockContext::Parentheses)
+                || (self.is_string_interp_rparen() && context == BlockContext::Interpolation)
+            {
                 break;
             } else if self.is_rcurly() && context == BlockContext::Curlies {
                 self.rcurly();
+                closed = true;
                 break;
             } else if self.is_rcurly() && context == BlockContext::Closure {
                 // not responsible for parsing it, yield back to the closure pass
@@ -2162,8 +2399,15 @@ impl Parser {
                 self.tokens.advance();
                 continue;
             } else {
-                self.statement(&mut code_body)
+                let before = self.tokens.pos();
+                self.statement(&mut code_body);
+                if self.editing && self.tokens.pos() == before && self.has_tokens() {
+                    code_body.push(self.error("unexpected token in block"));
+                }
             }
+        }
+        if self.editing && context == BlockContext::Curlies && !closed && self.is_eof() {
+            self.error("expected: right bracket '}'");
         }
         code_body
     }
@@ -2597,6 +2841,18 @@ impl Parser {
     }
 
     pub fn error_on_node(&mut self, message: impl Into<String>, node_id: NodeId) {
+        if self.editing {
+            let span = self.compiler.get_span(node_id);
+            let end = self.tokens.peek_span();
+            let status = if span.end >= self.compiler.source.len()
+                || (span.start == span.end && end.start == span.start)
+            {
+                InputCompleteness::Incomplete
+            } else {
+                InputCompleteness::Invalid
+            };
+            self.completeness = self.completeness.combine(status);
+        }
         self.compiler.errors.push(SourceError {
             message: message.into(),
             node_id,
@@ -2606,6 +2862,14 @@ impl Parser {
 
     pub fn error(&mut self, message: impl Into<String>) -> NodeId {
         let (token, span) = self.tokens.peek();
+
+        if self.editing {
+            self.completeness = self.completeness.combine(if token == Token::Eof {
+                InputCompleteness::Incomplete
+            } else {
+                InputCompleteness::Invalid
+            });
+        }
 
         if token != Token::Eof {
             self.tokens.advance();
@@ -2626,6 +2890,11 @@ impl Parser {
     }
 
     pub fn create_node(&mut self, ast_node: AstNode, span_start: usize, span_end: usize) -> NodeId {
+        let span_end = if self.editing {
+            span_end.min(self.compiler.source.len())
+        } else {
+            span_end
+        };
         self.compiler.spans.push(Span {
             start: span_start,
             end: span_end,

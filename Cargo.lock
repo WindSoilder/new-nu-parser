@@ -2483,6 +2483,7 @@ dependencies = [
  "nu-parser",
  "nu-protocol",
  "nu-utils",
+ "reedline",
  "serde",
  "tango-bench",
  "tracy-client",

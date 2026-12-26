@@ -1,4 +1,5 @@
 use crate::compiler::{Span, Spanned};
+use crate::errors::InputCompleteness;
 use logos::{Lexer, Logos};
 
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
@@ -8,6 +9,9 @@ pub enum LexError {
     UnmatchedStrInterpLParen,
     UnmatchedStrInterpRParen,
     UnmatchedRawStringRSharp,
+    UnterminatedString,
+    UnclosedDelimiter,
+    UnexpectedDelimiter,
 }
 
 /// Average number of bytes per token used for estimating the tokens buffer size.
@@ -90,6 +94,19 @@ impl Tokens {
     /// Same as peek() but return only the span
     pub fn peek_span(&self) -> Span {
         self.spans[self.pos]
+    }
+
+    pub(crate) fn comment_spans(&self) -> Vec<Span> {
+        self.tokens
+            .iter()
+            .zip(&self.spans)
+            .filter_map(|(token, span)| (*token == Token::Comment).then_some(*span))
+            .collect()
+    }
+
+    pub(crate) fn previous(&self) -> Option<(Token, Span)> {
+        let pos = self.pos.checked_sub(1)?;
+        Some((*self.tokens.get(pos)?, *self.spans.get(pos)?))
     }
 
     // Printing
@@ -304,6 +321,229 @@ pub fn lex(contents: &[u8], span_offset: usize) -> (Tokens, Result<(), Spanned<L
     (tokens, Ok(()))
 }
 
+/// Lex editing input without dropping the remainder after the first error.
+///
+/// Unterminated strings retain their original extent. Interpolated expressions
+/// are lexed recursively, so an unfinished expression is still available to the
+/// local parser. No synthetic bytes are appended to the source.
+pub fn lex_for_editing(
+    contents: &[u8],
+    span_offset: usize,
+) -> (Tokens, Vec<Spanned<LexError>>, InputCompleteness) {
+    let mut tokens = Tokens::new(contents);
+    let mut errors = Vec::new();
+    let mut status = InputCompleteness::Complete;
+    lex_editing_inner(contents, span_offset, &mut tokens, &mut errors, &mut status);
+
+    let mut delimiters = Vec::new();
+    for (&token, &span) in tokens.tokens.iter().zip(&tokens.spans) {
+        match token {
+            Token::LParen | Token::LSquare | Token::LCurly | Token::StrInterpLParen => {
+                delimiters.push((token, span));
+            }
+            Token::RParen | Token::RSquare | Token::RCurly | Token::StrInterpRParen => {
+                let expected = match token {
+                    Token::RParen => Token::LParen,
+                    Token::RSquare => Token::LSquare,
+                    Token::RCurly => Token::LCurly,
+                    _ => Token::StrInterpLParen,
+                };
+                if delimiters.last().is_some_and(|&(open, _)| open == expected) {
+                    delimiters.pop();
+                } else {
+                    errors.push(Spanned::new(LexError::UnexpectedDelimiter, span));
+                    status = InputCompleteness::Invalid;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (_, span) in delimiters {
+        errors.push(Spanned::new(LexError::UnclosedDelimiter, span));
+        status = status.combine(InputCompleteness::Incomplete);
+    }
+    let end = contents.len() + span_offset;
+    tokens.push(Token::Eof, Span::new(end, end));
+    (tokens, errors, status)
+}
+
+fn lex_editing_inner(
+    contents: &[u8],
+    offset: usize,
+    tokens: &mut Tokens,
+    errors: &mut Vec<Spanned<LexError>>,
+    status: &mut InputCompleteness,
+) {
+    let mut pos = 0;
+    while pos < contents.len() {
+        if matches!(contents[pos], b' ' | b'\t') {
+            pos += 1;
+            continue;
+        }
+        if contents[pos..].starts_with(b"$\"") || contents[pos..].starts_with(b"$'") {
+            pos +=
+                lex_editing_interpolation(&contents[pos..], offset + pos, tokens, errors, status);
+            continue;
+        }
+        let mut lexer = Token::lexer(&contents[pos..]);
+        let Some(result) = lexer.next() else { break };
+        let local = lexer.span();
+        let start = pos + local.start;
+        let mut end = pos + local.end;
+        let span = Span::new(offset + start, offset + end);
+        match result {
+            Ok(Token::Float)
+                if contents[start..end].ends_with(b".") && contents.get(end) == Some(&b'.') =>
+            {
+                tokens.push(Token::Int, Span::new(span.start, span.end - 1));
+                let extra = if contents.get(end + 1) == Some(&b'.') {
+                    2
+                } else {
+                    1
+                };
+                tokens.push(
+                    if extra == 2 {
+                        Token::DotDotDot
+                    } else {
+                        Token::DotDot
+                    },
+                    Span::new(span.end - 1, span.end + extra),
+                );
+                end += extra;
+            }
+            Ok(token) => tokens.push(token, span),
+            Err(error) => {
+                let recovered = match contents.get(start) {
+                    Some(b'"') => Some(Token::DoubleQuotedString),
+                    Some(b'\'') => Some(Token::SingleQuotedString),
+                    Some(b'`') => Some(Token::BacktickBareword),
+                    _ if error == LexError::UnmatchedRawStringRSharp => Some(Token::RawString),
+                    _ => None,
+                };
+                if let Some(token) = recovered {
+                    end = contents.len();
+                    let span = Span::new(offset + start, offset + end);
+                    tokens.push(token, span);
+                    errors.push(Spanned::new(LexError::UnterminatedString, span));
+                    *status = status.combine(InputCompleteness::Incomplete);
+                } else {
+                    tokens.push(Token::Invalid, span);
+                    errors.push(Spanned::new(error, span));
+                    *status = InputCompleteness::Invalid;
+                }
+            }
+        }
+        pos = end;
+    }
+}
+
+fn lex_editing_interpolation(
+    contents: &[u8],
+    offset: usize,
+    tokens: &mut Tokens,
+    errors: &mut Vec<Spanned<LexError>>,
+    status: &mut InputCompleteness,
+) -> usize {
+    let quote = contents[1];
+    tokens.push(
+        if quote == b'"' {
+            Token::DqStringInterpStart
+        } else {
+            Token::SqStringInterpStart
+        },
+        Span::new(offset, offset + 2),
+    );
+    let mut pos = 2;
+    let mut chunk = pos;
+    while pos < contents.len() {
+        if quote == b'"' && contents[pos] == b'\\' {
+            pos = (pos + 2).min(contents.len());
+        } else if contents[pos] == quote {
+            if chunk < pos {
+                tokens.push(
+                    Token::StrInterpChunk,
+                    Span::new(offset + chunk, offset + pos),
+                );
+            }
+            tokens.push(
+                if quote == b'"' {
+                    Token::DqStrInterpEnd
+                } else {
+                    Token::SqStrInterpEnd
+                },
+                Span::new(offset + pos, offset + pos + 1),
+            );
+            return pos + 1;
+        } else if contents[pos] == b'(' {
+            if chunk < pos {
+                tokens.push(
+                    Token::StrInterpChunk,
+                    Span::new(offset + chunk, offset + pos),
+                );
+            }
+            tokens.push(
+                Token::StrInterpLParen,
+                Span::new(offset + pos, offset + pos + 1),
+            );
+            let start = pos + 1;
+            let mut end = contents.len();
+            let mut depth = 1;
+            // Reuse lexical ownership: ')' inside a comment, quoted string,
+            // raw string, or nested interpolation is not a closing delimiter.
+            let mut inner = Token::lexer(&contents[start..]);
+            while let Some(token) = inner.next() {
+                match token {
+                    Ok(Token::LParen) => depth += 1,
+                    Ok(Token::RParen) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = start + inner.span().start;
+                            break;
+                        }
+                    }
+                    Err(LexError::UnmatchedRawStringRSharp) => break,
+                    _ => {}
+                }
+            }
+            lex_editing_inner(
+                &contents[start..end],
+                offset + start,
+                tokens,
+                errors,
+                status,
+            );
+            if depth != 0 {
+                errors.push(Spanned::new(
+                    LexError::UnmatchedStrInterpLParen,
+                    Span::new(offset + pos, offset + end),
+                ));
+                *status = status.combine(InputCompleteness::Incomplete);
+                return contents.len();
+            }
+            tokens.push(
+                Token::StrInterpRParen,
+                Span::new(offset + end, offset + end + 1),
+            );
+            pos = end + 1;
+            chunk = pos;
+        } else {
+            pos += 1;
+        }
+    }
+    if chunk < pos {
+        tokens.push(
+            Token::StrInterpChunk,
+            Span::new(offset + chunk, offset + pos),
+        );
+    }
+    errors.push(Spanned::new(
+        LexError::UnterminatedString,
+        Span::new(offset, offset + pos),
+    ));
+    *status = status.combine(InputCompleteness::Incomplete);
+    pos
+}
+
 fn match_rawstring(remainder: &[u8], lexer: &mut Lexer<Token>) -> Result<(), LexError> {
     let prefix = lexer.slice();
     let prefix_sharp_length = prefix[1..prefix.len() - 1].len(); // without first `r` and last `'`
@@ -494,6 +734,8 @@ pub enum Token {
     SqStrInterpEnd,
     /// End of file, doesn't match any syntax, but lexed tokens always end with it
     Eof,
+    /// An invalid lexeme retained only by editing lexing.
+    Invalid,
 }
 
 fn match_subexpression<'a, T: Logos<'a>>(
