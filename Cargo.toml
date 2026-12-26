@@ -25,6 +25,7 @@ debug = true
 
 [features]
 reedline = ["dep:reedline"]
+repl = ["reedline"]
 # By default, profiling is disabled. Enable it by the "profile" feature
 tracy = [
     "tracy-client/enable",

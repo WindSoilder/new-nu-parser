@@ -92,8 +92,15 @@ impl RuntimeBindings {
             } else {
                 ty
             };
-            let runtime = working_set.add_variable_without_scope(span, ty, variable.is_mutable);
-            if let Some(definition) = definition
+            let runtime = compiler
+                .prebound_variables
+                .get(&local)
+                .copied()
+                .unwrap_or_else(|| {
+                    working_set.add_variable_without_scope(span, ty, variable.is_mutable)
+                });
+            if !compiler.prebound_variables.contains_key(&local)
+                && let Some(definition) = definition
                 && let Some(variable) = working_set.get_variable_mut(runtime)
             {
                 let name = compiler.get_span_contents(definition);

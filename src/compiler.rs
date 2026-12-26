@@ -97,6 +97,10 @@ pub struct Compiler {
     pub decl_resolution: HashMap<NodeId, DeclId>,
     /// Mapping of caller node -> Resolved callee node.
     pub call_resolution: HashMap<NodeId, CallResolution>,
+    /// Runtime variables imported from a previously committed REPL submission.
+    /// These locals are resolved normally but must reuse their existing engine
+    /// variable IDs during IR registration.
+    pub prebound_variables: HashMap<VarId, VarId>,
 
     /// Mapping of builtin's id-> Command
     pub builtins: Vec<Box<dyn Command>>,
@@ -157,6 +161,7 @@ impl Compiler {
             decl_nodes: vec![],
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
+            prebound_variables: HashMap::new(),
             builtins: vec![],
             runtime_keywords: std::collections::HashSet::new(),
             runtime_commands: HashMap::new(),
@@ -340,6 +345,47 @@ impl Compiler {
         self.decl_resolution.extend(name_bindings.decl_resolution);
         self.call_resolution.extend(name_bindings.call_resolution);
         self.errors.extend(name_bindings.errors);
+    }
+
+    /// Replace name bindings after resolving a compiler seeded with prior
+    /// committed frontend state. Unlike `merge_name_bindings`, this does not
+    /// duplicate the seeded frames and IDs.
+    pub fn replace_name_bindings(&mut self, name_bindings: NameBindings) {
+        self.scope = name_bindings.scope;
+        self.scope_stack = name_bindings.scope_stack;
+        self.variables = name_bindings.variables;
+        self.var_resolution = name_bindings.var_resolution;
+        self.type_decls = name_bindings.type_decls;
+        self.type_resolution = name_bindings.type_resolution;
+        self.decls = name_bindings.decls;
+        self.decl_nodes = name_bindings.decl_nodes;
+        self.decl_resolution = name_bindings.decl_resolution;
+        self.call_resolution = name_bindings.call_resolution;
+        self.errors = name_bindings.errors;
+    }
+
+    /// Seed one visible variable from a committed runtime session. The
+    /// synthetic node is only a resolver anchor; the submitted source owns all
+    /// executable syntax and runtime mappings remain explicit.
+    pub fn seed_variable(&mut self, name: &[u8], runtime: VarId, mutable: bool) {
+        use crate::resolver::FrameType;
+
+        if self.scope.is_empty() {
+            let anchor = NodeId::new(self.ast_nodes.len());
+            self.ast_nodes.push(AstNode::Variable);
+            self.spans.push(Span::new(0, 0));
+            self.scope.push(Frame::new(FrameType::Scope, anchor));
+        }
+        let anchor = NodeId::new(self.ast_nodes.len());
+        self.ast_nodes.push(AstNode::Variable);
+        self.spans.push(Span::new(0, 0));
+        let local = VarId::new(self.variables.len());
+        self.variables.push(Variable {
+            is_mutable: mutable,
+        });
+        self.var_resolution.insert(anchor, local);
+        self.prebound_variables.insert(local, runtime);
+        self.scope[0].variables.insert(name.to_vec(), anchor);
     }
 
     pub fn merge_types(&mut self, types: Types) {

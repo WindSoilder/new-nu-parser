@@ -235,6 +235,27 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Create a resolver carrying a host-provided visible scope. This is used
+    /// for fresh REPL submissions: imported variables retain their local IDs
+    /// and resolve through the synthetic seed frame, while the submitted root
+    /// receives a new child frame.
+    pub fn with_seeded_bindings(compiler: &'a Compiler) -> Self {
+        let mut resolver = Self::new(compiler);
+        resolver.scope = compiler.scope.clone();
+        resolver.variables = compiler.variables.clone();
+        resolver.var_resolution = compiler.var_resolution.clone();
+        resolver.type_decls = compiler.type_decls.clone();
+        resolver.type_resolution = compiler.type_resolution.clone();
+        resolver.decls = compiler.decls.clone();
+        resolver.decl_nodes = compiler.decl_nodes.clone();
+        resolver.decl_resolution = compiler.decl_resolution.clone();
+        resolver.call_resolution = compiler.call_resolution.clone();
+        if !resolver.scope.is_empty() {
+            resolver.scope_stack.push(ScopeId::ZERO);
+        }
+        resolver
+    }
+
     pub fn to_name_bindings(self) -> NameBindings {
         NameBindings {
             scope: self.scope,

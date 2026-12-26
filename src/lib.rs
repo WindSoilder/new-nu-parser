@@ -8,6 +8,7 @@ pub mod ir_generator;
 pub mod lexer;
 pub mod parser;
 pub mod protocol;
+pub mod repl;
 pub mod resolver;
 pub mod runtime;
 #[cfg(test)]

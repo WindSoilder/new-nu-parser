@@ -15,10 +15,26 @@ use nu_protocol::{
 };
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        #[cfg(feature = "repl")]
+        {
+            if let Err(error) = new_nu_parser::repl::run_repl() {
+                eprintln!("{error}");
+                exit(1);
+            }
+            return;
+        }
+        #[cfg(not(feature = "repl"))]
+        {
+            eprintln!("interactive REPL requires `--features repl`");
+            return;
+        }
+    }
     let mut do_print = true;
     let mut do_run = false;
 
-    for arg in std::env::args().skip(1) {
+    for arg in &args {
         if arg == "--no-print" {
             do_print = false;
         } else if arg == "--run" {
@@ -27,7 +43,7 @@ fn main() {
     }
     do_print &= !do_run;
 
-    for fname in std::env::args().skip(1) {
+    for fname in &args {
         if fname == "--no-print" || fname == "--run" {
             continue;
         }
