@@ -101,6 +101,56 @@ fn boolean_short_circuit_skips_failing_rhs() {
 }
 
 #[test]
+fn malformed_interpolation_returns_diagnostics_without_panicking() {
+    for source in [r#"$"(1 +)""#, r#"$"(1 |)""#, r#"$"(let =)""#] {
+        let mut compiler = Compiler::new();
+        compiler.add_file("invalid-interpolation.nu", source.as_bytes());
+        let (tokens, lexical) = lex(source.as_bytes(), 0);
+        assert!(lexical.is_ok(), "{source}: {lexical:?}");
+        let compiler = Parser::new(compiler, tokens).parse();
+        assert!(!compiler.errors.is_empty(), "{source}");
+    }
+    for source in [r#"$"\q""#, r#"$"\u{zz}""#] {
+        let compiler = compile_source(source);
+        let error = runtime::evaluate(
+            &compiler,
+            compiler.root.expect("root"),
+            &mut EngineState::new(),
+            &mut Stack::new(),
+            PipelineData::empty(),
+        )
+        .expect_err("invalid escape must remain an error");
+        assert!(matches!(error, ExecutionError::Compilation(_)), "{source}");
+    }
+}
+
+#[test]
+fn generated_line_diagnostics_are_bounded() {
+    let path =
+        std::env::temp_dir().join(format!("new-nu-large-diagnostic-{}.nu", std::process::id()));
+    std::fs::write(
+        &path,
+        format!("def f [\n{}\n] {{}}\n", "word! ".repeat(20_000)),
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_new-nu-parser"))
+        .arg("--no-print")
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        output.stderr.len() < 16_384,
+        "{} bytes",
+        output.stderr.len()
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Compiler err:"));
+    assert!(stderr.contains("additional diagnostics omitted"));
+}
+
+#[test]
 fn empty_blocks_preserve_input_and_semicolons_discard_output() {
     let compiler = compile_source("");
     let result = runtime::evaluate(

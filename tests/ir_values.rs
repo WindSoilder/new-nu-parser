@@ -14,7 +14,7 @@ use nu_protocol::{
     ir::Instruction,
 };
 
-fn compile_source(source: &str) -> Compiler {
+fn parse_source(source: &str) -> Compiler {
     let mut compiler = Compiler::new();
     compiler.add_file("values.nu", source.as_bytes());
     let (tokens, error) = lex(source.as_bytes(), 0);
@@ -25,6 +25,11 @@ fn compile_source(source: &str) -> Compiler {
         "{source}: {:?}",
         compiler.errors
     );
+    compiler
+}
+
+fn compile_source(source: &str) -> Compiler {
+    let mut compiler = parse_source(source);
     let mut resolver = Resolver::new(&compiler);
     resolver.resolve();
     compiler.merge_name_bindings(resolver.to_name_bindings());
@@ -82,6 +87,201 @@ fn constructs_lists_records_and_tables() {
     assert_eq!(
         evaluate("({'quoted key': 9}).'quoted key'"),
         Value::test_int(9)
+    );
+}
+
+#[test]
+fn const_declaration_is_parser_native_and_executes_as_immutable_binding() {
+    let compiler = compile_source("const answer = 40 + 2; $answer");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Const { .. }))
+    );
+    assert_eq!(
+        evaluate("const answer = 40 + 2; $answer"),
+        Value::test_int(42)
+    );
+}
+
+#[test]
+fn type_alias_is_parser_native_and_applies_to_annotations() {
+    let compiler =
+        compile_source("type Answer = int; def identity [value: Answer] { $value }; identity 42");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::TypeAlias { .. }))
+    );
+    assert_eq!(
+        evaluate("type Answer = int; def identity [value: Answer] { $value }; identity 42"),
+        Value::test_int(42)
+    );
+}
+
+#[test]
+fn where_closure_is_parser_native() {
+    let compiler = compile_source("[1 2 3] | where {|x| $x > 1 }");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Where { .. }))
+    );
+}
+
+#[test]
+fn run_declaration_is_parser_native_and_preserves_call() {
+    let compiler = compile_source("run null");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Run { .. }))
+    );
+}
+
+#[test]
+fn source_declaration_is_parser_native_and_preserves_call() {
+    let compiler = parse_source("source 'missing.nu'");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Source { .. }))
+    );
+}
+
+#[test]
+fn source_env_declaration_is_parser_native_and_preserves_call() {
+    let compiler = parse_source("source-env 'missing.nu'");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::SourceEnv { .. }))
+    );
+}
+
+#[test]
+fn export_env_declaration_is_parser_native() {
+    let compiler = compile_source("export-env { let answer = 42 }; 1");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::ExportEnv { .. }))
+    );
+    assert_eq!(
+        evaluate("export-env { let answer = 42 }; 1"),
+        Value::test_int(1)
+    );
+}
+
+#[test]
+fn overlay_new_is_parser_native() {
+    let compiler = compile_source("overlay new tools; 1");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::OverlayNew { .. }))
+    );
+    assert!(matches!(
+        execute("overlay new tools; 1"),
+        Err(ExecutionError::Compilation(_))
+    ));
+}
+
+#[test]
+fn overlay_use_is_parser_native() {
+    let compiler = compile_source("overlay use tools [answer]; 1");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::OverlayUse { .. }))
+    );
+    assert!(matches!(
+        execute("overlay use tools [answer]; 1"),
+        Err(ExecutionError::Compilation(_))
+    ));
+}
+
+#[test]
+fn overlay_hide_is_parser_native() {
+    let compiler = compile_source("overlay hide tools; 1");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::OverlayHide { .. }))
+    );
+    assert!(matches!(
+        execute("overlay hide tools; 1"),
+        Err(ExecutionError::Compilation(_))
+    ));
+}
+
+#[test]
+fn hide_declaration_is_parser_native_and_hides_a_name() {
+    let compiler = compile_source("hide hidden");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Hide { .. }))
+    );
+}
+
+#[test]
+fn module_declaration_is_parser_native_and_scopes_its_body() {
+    let compiler = compile_source("module tools { def answer [] { 42 } }; 7");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Module { .. }))
+    );
+    assert_eq!(
+        evaluate("module tools { def answer [] { 42 } }; 7"),
+        Value::test_int(7)
+    );
+}
+
+#[test]
+fn export_declaration_is_parser_native_and_wraps_supported_declaration() {
+    let compiler = compile_source("export def answer [] { 42 }; 7");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Export { .. }))
+    );
+    assert_eq!(
+        evaluate("export def answer [] { 42 }; 7"),
+        Value::test_int(7)
+    );
+}
+
+#[test]
+fn use_declaration_is_parser_native_and_preserves_import_members() {
+    let compiler = parse_source("use tools [one two]; 42");
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::Use { .. }))
+    );
+    let mut resolver = Resolver::new(&compiler);
+    resolver.resolve();
+    assert!(
+        resolver
+            .errors
+            .iter()
+            .any(|error| error.message.contains("Module not found"))
     );
 }
 

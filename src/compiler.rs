@@ -5,7 +5,7 @@ use crate::parser::{
     StringInterp, Table, TypeArgs,
 };
 use crate::protocol::{Command, Declaration};
-use crate::resolver::{CallResolution, Frame, NameBindings, TypeDecl, Variable};
+use crate::resolver::{CallResolution, Frame, NameBindings, Resolver, TypeDecl, Variable};
 use crate::typechecker::Types;
 use std::collections::HashMap;
 
@@ -57,6 +57,8 @@ pub struct Compiler {
     // Core information, indexed by NodeId:
     pub spans: Vec<Span>,
     pub ast_nodes: Vec<AstNode>,
+    /// Field-node IDs carrying Nushell's optional cell-path `?` marker.
+    pub optional_fields: std::collections::HashSet<NodeId>,
     pub node_types: Vec<TypeId>,
     /// Complete type information for the most recent typechecking pass.
     pub type_info: Option<Types>,
@@ -75,6 +77,15 @@ pub struct Compiler {
     pub string_interps: Vec<StringInterp>, // StringInterPolcations, indexed by StringInterpId
     pub source: Vec<u8>,
     pub file_offsets: Vec<(String, usize, usize)>, // fname, start, end
+    pub sources: crate::modules::Sources,
+    pub modules: HashMap<NodeId, crate::modules::Exports>,
+    pub imports: HashMap<NodeId, crate::modules::Import>,
+    pub constant_initializers: HashMap<VarId, NodeId>,
+    pub namespace_constants: crate::modules::NamespaceConstants,
+    pub(crate) row_targets: HashMap<NodeId, (BuiltinId, usize)>,
+    pub(crate) synthetic_variable_names: HashMap<NodeId, Vec<u8>>,
+    pub(crate) discarded_nodes: std::collections::HashSet<NodeId>,
+    pub(crate) row_subexpressions: std::collections::HashSet<NodeId>,
 
     // name bindings:
     /// All scope frames ever entered, indexed by ScopeId
@@ -97,6 +108,7 @@ pub struct Compiler {
     pub decl_resolution: HashMap<NodeId, DeclId>,
     /// Mapping of caller node -> Resolved callee node.
     pub call_resolution: HashMap<NodeId, CallResolution>,
+    pub attribute_names: HashMap<NodeId, String>,
     /// Runtime variables imported from a previously committed REPL submission.
     /// These locals are resolved normally but must reuse their existing engine
     /// variable IDs during IR registration.
@@ -110,6 +122,8 @@ pub struct Compiler {
     pub command_redirections:
         HashMap<BuiltinId, (Option<nu_protocol::OutDest>, Option<nu_protocol::OutDest>)>,
     pub builtins_map: HashMap<Vec<u8>, BuiltinId>,
+    /// Original native declarations, retained when a user command shadows them.
+    pub forced_builtins_map: HashMap<Vec<u8>, BuiltinId>,
     /// Parse-time plugin imports, activated by the resolver in lexical order.
     pub prepared_plugin_imports: HashMap<NodeId, Vec<(Vec<u8>, BuiltinId)>>,
     /// Rendered help is metadata; asking for help never loads a plugin.
@@ -138,6 +152,7 @@ impl Compiler {
             root: None,
             spans: vec![],
             ast_nodes: vec![],
+            optional_fields: std::collections::HashSet::new(),
             node_types: vec![],
             type_info: None,
             blocks: vec![],
@@ -154,6 +169,15 @@ impl Compiler {
             string_interps: vec![],
             source: vec![],
             file_offsets: vec![],
+            sources: Default::default(),
+            modules: HashMap::new(),
+            imports: HashMap::new(),
+            constant_initializers: HashMap::new(),
+            namespace_constants: HashMap::new(),
+            row_targets: HashMap::new(),
+            synthetic_variable_names: HashMap::new(),
+            discarded_nodes: Default::default(),
+            row_subexpressions: Default::default(),
 
             scope: vec![],
             scope_stack: vec![],
@@ -165,6 +189,7 @@ impl Compiler {
             decl_nodes: vec![],
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
+            attribute_names: HashMap::new(),
             prebound_variables: HashMap::new(),
             builtins: vec![],
             runtime_keywords: std::collections::HashSet::new(),
@@ -172,6 +197,7 @@ impl Compiler {
             builtin_signatures: HashMap::new(),
             command_redirections: HashMap::new(),
             builtins_map: HashMap::new(),
+            forced_builtins_map: HashMap::new(),
             prepared_plugin_imports: HashMap::new(),
             plugin_use_help: HashMap::new(),
 
@@ -200,7 +226,23 @@ impl Compiler {
             }
             let command = engine.get_decl(id);
             let builtin = self.import_runtime_declaration(id, command);
+            if command.is_builtin() || command.is_keyword() {
+                self.forced_builtins_map.insert(name.clone(), builtin);
+            }
             self.builtins_map.insert(name, builtin);
+        }
+        for index in 0..engine.num_decls() {
+            let id = nu_protocol::DeclId::new(index);
+            let command = engine.get_decl(id);
+            if (command.is_builtin() || command.is_keyword())
+                && !self
+                    .forced_builtins_map
+                    .contains_key(command.name().as_bytes())
+            {
+                let builtin = self.import_runtime_declaration(id, command);
+                self.forced_builtins_map
+                    .insert(command.name().as_bytes().to_vec(), builtin);
+            }
         }
     }
 
@@ -350,7 +392,38 @@ impl Compiler {
         result
     }
 
+    fn normalize_name_bindings(&mut self, mut bindings: NameBindings) -> Option<NameBindings> {
+        while !bindings.row_conditions.is_empty() {
+            let normalized = self.row_targets.len();
+            crate::row_conditions::normalize(self, &bindings.row_conditions);
+            if !self.errors.is_empty() {
+                return None;
+            }
+            if self.row_targets.len() <= normalized {
+                self.errors.push(crate::ir_generator::source_error(
+                    *bindings
+                        .row_conditions
+                        .keys()
+                        .next()
+                        .expect("nonempty predicates"),
+                    "Row predicate normalization made no progress",
+                ));
+                return None;
+            }
+            let mut resolver = Resolver::with_seeded_bindings(self);
+            resolver.resolve();
+            bindings = resolver.to_name_bindings();
+        }
+        Some(bindings)
+    }
+
     pub fn merge_name_bindings(&mut self, name_bindings: NameBindings) {
+        let Some(name_bindings) = self.normalize_name_bindings(name_bindings) else {
+            return;
+        };
+        for node in &name_bindings.shaped_cell_paths {
+            self.ast_nodes[node.get()] = AstNode::CellPath;
+        }
         self.scope.extend(name_bindings.scope);
         self.scope_stack.extend(name_bindings.scope_stack);
         self.variables.extend(name_bindings.variables);
@@ -361,6 +434,13 @@ impl Compiler {
         self.decl_nodes.extend(name_bindings.decl_nodes);
         self.decl_resolution.extend(name_bindings.decl_resolution);
         self.call_resolution.extend(name_bindings.call_resolution);
+        self.attribute_names.extend(name_bindings.attribute_names);
+        self.modules.extend(name_bindings.modules);
+        self.imports.extend(name_bindings.imports);
+        self.constant_initializers
+            .extend(name_bindings.constant_initializers);
+        self.namespace_constants
+            .extend(name_bindings.namespace_constants);
         self.errors.extend(name_bindings.errors);
     }
 
@@ -368,6 +448,12 @@ impl Compiler {
     /// committed frontend state. Unlike `merge_name_bindings`, this does not
     /// duplicate the seeded frames and IDs.
     pub fn replace_name_bindings(&mut self, name_bindings: NameBindings) {
+        let Some(name_bindings) = self.normalize_name_bindings(name_bindings) else {
+            return;
+        };
+        for node in &name_bindings.shaped_cell_paths {
+            self.ast_nodes[node.get()] = AstNode::CellPath;
+        }
         self.scope = name_bindings.scope;
         self.scope_stack = name_bindings.scope_stack;
         self.variables = name_bindings.variables;
@@ -378,6 +464,11 @@ impl Compiler {
         self.decl_nodes = name_bindings.decl_nodes;
         self.decl_resolution = name_bindings.decl_resolution;
         self.call_resolution = name_bindings.call_resolution;
+        self.attribute_names = name_bindings.attribute_names;
+        self.modules = name_bindings.modules;
+        self.imports = name_bindings.imports;
+        self.constant_initializers = name_bindings.constant_initializers;
+        self.namespace_constants = name_bindings.namespace_constants;
         self.errors = name_bindings.errors;
     }
 
@@ -471,6 +562,8 @@ impl Compiler {
         self.matches.truncate(rbp.idx_matches);
         self.type_args.truncate(rbp.idx_type_args);
         self.ast_nodes.truncate(rbp.idx_nodes);
+        self.optional_fields
+            .retain(|node| node.get() < rbp.idx_nodes);
         self.errors.truncate(rbp.idx_errors);
         self.spans.truncate(rbp.idx_span_start);
 

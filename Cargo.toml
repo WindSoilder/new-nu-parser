@@ -13,6 +13,7 @@ ariadne = "0.6"
 nu-protocol = { path = "../nushell/crates/nu-protocol", version = "0.118.1" }
 nu-cmd-lang = { path = "../nushell/crates/nu-cmd-lang", version = "0.118.1" }
 nu-command = { path = "../nushell/crates/nu-command", version = "0.118.1", default-features = false, features = ["os"] }
+nu-cmd-extra = { path = "../nushell/crates/nu-cmd-extra", version = "0.118.1" }
 nu-engine = { path = "../nushell/crates/nu-engine", version = "0.118.1" }
 nu-derive-value = { path = "../nushell/crates/nu-derive-value", version = "0.118.1" }
 nu-utils = { path = "../nushell/crates/nu-utils", version = "0.118.1" }

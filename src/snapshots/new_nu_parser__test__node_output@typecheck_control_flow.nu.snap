@@ -1,6 +1,6 @@
 ---
 source: src/test.rs
-assertion_line: 112
+assertion_line: 122
 expression: evaluate_example(path)
 input_file: tests/typecheck_control_flow.nu
 ---
@@ -141,12 +141,12 @@ input_file: tests/typecheck_control_flow.nu
 15: oneof<int, string>
 16: oneof<int, string>
 17: ()
-18: oneof<(), int>
+18: int
 19: bool
 20: int
 21: int
-22: oneof<(), int>
-23: oneof<(), int>
+22: int
+23: int
 24: ()
 25: int
 26: string

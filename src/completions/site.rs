@@ -332,6 +332,7 @@ pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
             let m = &compiler.matches[id.get()];
             std::iter::once(m.target)
                 .chain(m.match_arms.iter().flat_map(|&(key, val)| [key, val]))
+                .chain(m.guards.iter().flatten().copied())
                 .collect()
         }
         AstNode::Pipeline(id) => compiler.pipelines[id.get()].nodes.clone(),
@@ -340,6 +341,14 @@ pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
             ty,
             initializer,
             ..
+        } => std::iter::once(variable_name)
+            .chain(ty)
+            .chain([initializer])
+            .collect(),
+        AstNode::Const {
+            variable_name,
+            ty,
+            initializer,
         } => std::iter::once(variable_name)
             .chain(ty)
             .chain([initializer])
@@ -408,12 +417,32 @@ pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
             .collect(),
         AstNode::Closure { params, block } => params.into_iter().chain([block]).collect(),
         AstNode::Alias { new_name, old_name } => vec![new_name, old_name],
+        AstNode::TypeAlias { name, ty } => vec![name, ty],
+        AstNode::Module { name, block } => vec![name, block],
+        AstNode::Use { module, members } => [Some(module), members].into_iter().flatten().collect(),
+        AstNode::Export { inner } => vec![inner],
+        AstNode::Hide { names } => vec![names],
+        AstNode::Where { call }
+        | AstNode::Run { call }
+        | AstNode::Source { call }
+        | AstNode::SourceEnv { call } => vec![call],
+        AstNode::ExportEnv { block } => vec![block],
+        AstNode::OverlayNew { name } => vec![name],
+        AstNode::OverlayUse { module, members } => {
+            [Some(module), members].into_iter().flatten().collect()
+        }
+        AstNode::OverlayHide { name } => vec![name],
         AstNode::FlagLong(inner)
         | AstNode::FlagShort(inner)
         | AstNode::FlagShortGroup(inner)
         | AstNode::Spread(inner)
         | AstNode::Statement(inner) => vec![inner],
         AstNode::NamedValue { name, value } => vec![name, value],
+        AstNode::RestPattern(variable) => variable.into_iter().collect(),
+        AstNode::Not(operand) => vec![operand],
+        AstNode::RangeBounds {
+            start, next, end, ..
+        } => [start, next, end].into_iter().flatten().collect(),
         AstNode::BinaryOp { lhs, op, rhs } => vec![lhs, op, rhs],
         AstNode::Range { lhs, rhs } | AstNode::InOutType(lhs, rhs) => vec![lhs, rhs],
         AstNode::MemberAccess { target, field } => vec![target, field],

@@ -24,6 +24,7 @@ struct Options {
     files: Vec<String>,
     registry: Option<PathBuf>,
     plugins: Vec<PathBuf>,
+    includes: Vec<PathBuf>,
 }
 
 impl Options {
@@ -38,6 +39,12 @@ impl Options {
                 }
                 "--run" => options.run = true,
                 "--no-print" => options.no_print = true,
+                "-n" | "--no-config-file" | "--no-std-lib" => {}
+                "-I" | "--include-path" => {
+                    options
+                        .includes
+                        .push(args.next().ok_or("-I requires a library directory")?.into());
+                }
                 "--help" | "-h" => options.help = true,
                 "--commands" | "-c" => {
                     options.command = Some(args.next().ok_or("-c requires source text")?);
@@ -167,6 +174,19 @@ fn main() {
             exit(1);
         }
 
+        let cwd = engine
+            .cwd(Some(&stack))
+            .map(|path| path.into_std_path_buf())
+            .unwrap_or_default();
+        let mut directories = new_nu_parser::modules::library_directories(&engine, &stack);
+        directories.extend(options.includes.iter().cloned());
+        compiler =
+            new_nu_parser::modules::prepare_with_engine(compiler, &directories, &cwd, &engine);
+        if !compiler.errors.is_empty() {
+            let contents_str = String::from_utf8_lossy(&contents);
+            report_compile_errors(&fname, "import", &contents_str, &compiler.errors, &compiler);
+            exit(1);
+        }
         let mut working_set = StateWorkingSet::new(&engine);
         #[cfg(feature = "plugin")]
         if let Err(errors) = new_nu_parser::plugin_imports::prepare_with_stack(
@@ -307,19 +327,97 @@ fn report_compile_errors(
     errors: &[SourceError],
     compiler: &Compiler,
 ) {
-    let error_span = compiler.spans[errors[0].node_id.get()];
-    let mut builder = Report::build(
-        ReportKind::Error,
-        (fname, (error_span.start..error_span.start)),
-    )
-    .with_message(format!("{context} error"));
+    const LIMIT: usize = 32;
+    let mut groups = std::collections::BTreeMap::<usize, Vec<SourceError>>::new();
+    for error in errors.iter().take(LIMIT) {
+        let span = compiler.spans[error.node_id.get()];
+        let file = compiler
+            .file_offsets
+            .iter()
+            .position(|(_, start, end)| *start <= span.start && span.end <= *end);
+        groups
+            .entry(file.unwrap_or(usize::MAX))
+            .or_default()
+            .push(error.clone());
+    }
+    for (file, errors) in groups {
+        if let Some((name, start, end)) = compiler.file_offsets.get(file) {
+            let source = String::from_utf8_lossy(&compiler.source[*start..*end]);
+            report_file_errors(name, context, &source, &errors, compiler, *start);
+        } else {
+            report_file_errors(fname, context, source_code, &errors, compiler, 0);
+        }
+    }
+    if errors.len() > LIMIT {
+        eprintln!("{} additional diagnostics omitted", errors.len() - LIMIT);
+    }
+}
 
-    for e in errors {
+fn report_file_errors(
+    fname: &str,
+    context: &str,
+    source_code: &str,
+    errors: &[SourceError],
+    compiler: &Compiler,
+    source_offset: usize,
+) {
+    const MAX_DIAGNOSTICS: usize = 32;
+    // Huge generated lines and thousands of labels can make snippet rendering
+    // much more expensive than rejecting the source. Keep file/line locations
+    // and the first diagnostics without rendering an unbounded source excerpt.
+    if source_code.lines().any(|line| line.len() > 512) {
+        eprintln!("Error: {context} error");
+        let mut line_starts = vec![0];
+        line_starts.extend(
+            source_code
+                .match_indices('\n')
+                .map(|(offset, _)| offset + 1),
+        );
+        for error in errors.iter().take(MAX_DIAGNOSTICS) {
+            let start = compiler.spans[error.node_id.get()]
+                .start
+                .saturating_sub(source_offset)
+                .min(source_code.len());
+            let line = line_starts.partition_point(|offset| *offset <= start) - 1;
+            let column = source_code
+                .get(line_starts[line]..start)
+                .map_or(start - line_starts[line], |text| text.chars().count())
+                + 1;
+            eprintln!(
+                "{fname}:{}:{column}: Compiler err: {}",
+                line + 1,
+                error.message
+            );
+        }
+        if errors.len() > MAX_DIAGNOSTICS {
+            eprintln!(
+                "{} additional diagnostics omitted",
+                errors.len() - MAX_DIAGNOSTICS
+            );
+        }
+        return;
+    }
+    let error_span = compiler.spans[errors[0].node_id.get()];
+    let error_start = error_span.start.saturating_sub(source_offset);
+    let mut builder = Report::build(ReportKind::Error, (fname, (error_start..error_start)))
+        .with_message(format!("{context} error"));
+
+    for e in errors.iter().take(MAX_DIAGNOSTICS) {
         let error_span = compiler.spans[e.node_id.get()];
         builder = builder.with_label(
-            Label::new((fname, error_span.start..error_span.end))
-                .with_message(format!("Compiler err: {}", e.message)),
+            Label::new((
+                fname,
+                error_span.start.saturating_sub(source_offset)
+                    ..error_span.end.saturating_sub(source_offset),
+            ))
+            .with_message(format!("Compiler err: {}", e.message)),
         );
+    }
+    if errors.len() > MAX_DIAGNOSTICS {
+        builder = builder.with_note(format!(
+            "{} additional diagnostics omitted",
+            errors.len() - MAX_DIAGNOSTICS
+        ));
     }
     builder
         .finish()

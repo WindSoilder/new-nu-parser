@@ -80,6 +80,9 @@ impl Command for RuntimeCommand {
     fn signature(&self) -> Signature {
         fn ty(shape: &nu_protocol::SyntaxShape) -> crate::typechecker::Type {
             use crate::typechecker::Type;
+            if matches!(shape, nu_protocol::SyntaxShape::RowCondition) {
+                return Type::Closure;
+            }
             match shape.to_type() {
                 nu_protocol::Type::Int => Type::Int,
                 nu_protocol::Type::Float => Type::Float,

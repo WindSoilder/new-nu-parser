@@ -45,6 +45,11 @@ impl IrGenerator<'_> {
         output: RegId,
     ) -> Result<(), SourceError> {
         match ast {
+            AstNode::CellPath => {
+                let path = literal::cell_path(self.compiler.node_as_str(node), self.span(node))
+                    .map_err(|message| source_error(node, message))?;
+                self.load_literal(node, output, Literal::CellPath(Box::new(path)))
+            }
             AstNode::Variable if self.compiler.get_span_contents(node) == b"$in" => {
                 if let Some(src) = self.input_value {
                     self.emit(node, Instruction::Clone { dst: output, src })
@@ -69,7 +74,7 @@ impl IrGenerator<'_> {
                 ..
             } => {
                 self.lower_node(initializer, input, output)?;
-                self.emit(initializer, Instruction::Collect { src_dst: output })?;
+                self.collect_value(initializer, output)?;
                 let var_id = self.variable_id(variable_name)?;
                 self.emit(
                     node,
@@ -80,6 +85,7 @@ impl IrGenerator<'_> {
                 )?;
                 self.load_literal(node, output, Literal::Empty)
             }
+            AstNode::Const { .. } => self.load_literal(node, output, Literal::Empty),
             AstNode::List(id) => {
                 let items = &self.compiler.lists[id.get()].items;
                 self.load_literal(
@@ -213,6 +219,38 @@ impl IrGenerator<'_> {
                 }
                 Ok(())
             }
+            AstNode::RangeBounds {
+                start,
+                next,
+                end,
+                inclusive,
+            } => {
+                let mut registers = Vec::with_capacity(3);
+                for bound in [start, next, end] {
+                    let register = self.next_register(node)?;
+                    if let Some(bound) = bound {
+                        self.lower_node(bound, None, register)?;
+                        self.collect_value(bound, register)?;
+                    } else {
+                        self.load_literal(node, register, Literal::Nothing)?;
+                    }
+                    registers.push(register);
+                }
+                self.load_literal(
+                    node,
+                    output,
+                    Literal::Range {
+                        start: registers[0],
+                        step: registers[1],
+                        end: registers[2],
+                        inclusion: if inclusive {
+                            RangeInclusion::Inclusive
+                        } else {
+                            RangeInclusion::RightExclusive
+                        },
+                    },
+                )
+            }
             AstNode::Range { lhs, rhs } => {
                 // The parser represents a..b..c as Range(a, Range(b, c)).
                 let (next, end) = match self.compiler.get_node(rhs) {
@@ -302,6 +340,7 @@ impl IrGenerator<'_> {
     ) -> Result<(NodeId, Vec<PathMember>), SourceError> {
         let mut members = vec![];
         while let AstNode::MemberAccess { target, field } = self.compiler.get_node(node) {
+            let optional = self.compiler.optional_fields.contains(field);
             let source = std::str::from_utf8(self.compiler.get_span_contents(*field))
                 .map_err(|_| source_error(*field, "cell path is not valid UTF-8"))?;
             let member = if matches!(self.compiler.get_node(*field), AstNode::Int) {
@@ -310,13 +349,13 @@ impl IrGenerator<'_> {
                 PathMember::int(
                     usize::try_from(val)
                         .map_err(|_| source_error(*field, "cell path index must be nonnegative"))?,
-                    false,
+                    optional,
                     self.span(*field),
                 )
             } else {
                 let val =
                     literal::string(source).map_err(|message| source_error(*field, message))?;
-                PathMember::string(val, false, Casing::Sensitive, self.span(*field))
+                PathMember::string(val, optional, Casing::Sensitive, self.span(*field))
             };
             members.push(member);
             node = *target;
@@ -354,10 +393,13 @@ impl IrGenerator<'_> {
         }
         let var_id = self.variable_id(head)?;
         let right = self.next_register(rhs)?;
+        let rhs_start = self.builder.here();
         self.lower_node(rhs, input, right)?;
-        self.emit(rhs, Instruction::Collect { src_dst: right })?;
+        self.collect_value(rhs, right)?;
         if matches!(self.compiler.get_node(op), AstNode::Assignment) {
             if members.is_empty() {
+                self.builder
+                    .take_assignment_variable_since(rhs_start, var_id);
                 self.emit(node, Instruction::StoreVariable { var_id, src: right })?;
             } else {
                 let cell_path = self.next_register(lhs)?;

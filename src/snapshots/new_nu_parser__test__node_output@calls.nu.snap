@@ -88,45 +88,32 @@ input_file: tests/calls.nu
 register_count: 10
 file_count: 0
 0: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 4 }) }
-1: Collect { src_dst: RegId(1) }
-2: GlobFrom { src_dst: RegId(1), no_expand: false }
-3: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 4, len: 3 }) }
-4: Collect { src_dst: RegId(2) }
-5: GlobFrom { src_dst: RegId(2), no_expand: false }
-6: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 7, len: 3 }) }
-7: Collect { src_dst: RegId(3) }
-8: GlobFrom { src_dst: RegId(3), no_expand: true }
-9: LoadLiteral { dst: RegId(4), lit: Int(1) }
-10: Collect { src_dst: RegId(4) }
-11: LoadLiteral { dst: RegId(5), lit: Int(2) }
-12: Collect { src_dst: RegId(5) }
-13: BinaryOp { lhs_dst: RegId(4), op: Math(Add), rhs: RegId(5) }
-14: Collect { src_dst: RegId(4) }
-15: PushPositional { src: RegId(1) }
-16: PushPositional { src: RegId(2) }
-17: PushPositional { src: RegId(3) }
-18: PushPositional { src: RegId(4) }
-19: RedirectOut { mode: Caller }
-20: RedirectErr { mode: Caller }
-21: Call { command: "run-external", src_dst: RegId(0) }
-22: Drain { src: RegId(0) }
-23: LoadLiteral { dst: RegId(0), lit: Empty }
-24: Drain { src: RegId(0) }
-25: LoadLiteral { dst: RegId(6), lit: String(DataSlice { start: 10, len: 3 }) }
-26: Collect { src_dst: RegId(6) }
-27: LoadLiteral { dst: RegId(7), lit: String(DataSlice { start: 13, len: 2 }) }
-28: Collect { src_dst: RegId(7) }
-29: LoadLiteral { dst: RegId(8), lit: String(DataSlice { start: 15, len: 1 }) }
-30: Collect { src_dst: RegId(8) }
-31: BinaryOp { lhs_dst: RegId(7), op: Math(Add), rhs: RegId(8) }
-32: Collect { src_dst: RegId(7) }
-33: LoadLiteral { dst: RegId(9), lit: Int(3) }
-34: Collect { src_dst: RegId(9) }
-35: PushPositional { src: RegId(6) }
-36: PushPositional { src: RegId(7) }
-37: PushPositional { src: RegId(9) }
-38: RedirectOut { mode: Caller }
-39: RedirectErr { mode: Caller }
-40: LoadLiteral { dst: RegId(0), lit: Empty }
-41: Call { command: "existing", src_dst: RegId(0) }
-42: Return { src: RegId(0) }
+1: GlobFrom { src_dst: RegId(1), no_expand: false }
+2: LoadLiteral { dst: RegId(2), lit: String(DataSlice { start: 4, len: 3 }) }
+3: GlobFrom { src_dst: RegId(2), no_expand: false }
+4: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 7, len: 3 }) }
+5: GlobFrom { src_dst: RegId(3), no_expand: true }
+6: LoadLiteral { dst: RegId(4), lit: Int(1) }
+7: LoadLiteral { dst: RegId(5), lit: Int(2) }
+8: BinaryOp { lhs_dst: RegId(4), op: Math(Add), rhs: RegId(5) }
+9: PushPositional { src: RegId(1) }
+10: PushPositional { src: RegId(2) }
+11: PushPositional { src: RegId(3) }
+12: PushPositional { src: RegId(4) }
+13: RedirectOut { mode: Caller }
+14: RedirectErr { mode: Caller }
+15: Call { command: "run-external", src_dst: RegId(0) }
+16: Drain { src: RegId(0) }
+17: LoadLiteral { dst: RegId(6), lit: String(DataSlice { start: 10, len: 3 }) }
+18: LoadLiteral { dst: RegId(7), lit: String(DataSlice { start: 13, len: 2 }) }
+19: LoadLiteral { dst: RegId(8), lit: String(DataSlice { start: 15, len: 1 }) }
+20: BinaryOp { lhs_dst: RegId(7), op: Math(Add), rhs: RegId(8) }
+21: LoadLiteral { dst: RegId(9), lit: Int(3) }
+22: PushPositional { src: RegId(6) }
+23: PushPositional { src: RegId(7) }
+24: PushPositional { src: RegId(9) }
+25: RedirectOut { mode: Caller }
+26: RedirectErr { mode: Caller }
+27: LoadLiteral { dst: RegId(0), lit: Empty }
+28: Call { command: "existing", src_dst: RegId(0) }
+29: Return { src: RegId(0) }

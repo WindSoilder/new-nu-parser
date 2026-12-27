@@ -238,6 +238,32 @@ fn parameters_defaults_loops_and_match_arms_have_cursor_local_visibility() {
     assert!(
         names(&suggestions("match 1 { $matched => { $<TAB> } }", &session).1).contains(&"$matched")
     );
+    let guard = names(
+        &suggestions(
+            "match 1 { $matched if $<TAB> == 1 => 1, $other => 2 }",
+            &session,
+        )
+        .1,
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    assert!(guard.iter().any(|name| name == "$matched"));
+    assert!(!guard.iter().any(|name| name == "$other"));
+    assert!(
+        names(
+            &suggestions(
+                "match [1 2] { [$first ..$rest] if $<TAB> != [] => 1 }",
+                &session
+            )
+            .1
+        )
+        .contains(&"$rest")
+    );
+    assert!(
+        !names(&suggestions("match 1 { $matched if true => 1 }; $<TAB>", &session).1)
+            .contains(&"$matched")
+    );
 }
 
 #[test]

@@ -96,6 +96,11 @@ impl Tokens {
         self.spans[self.pos]
     }
 
+    pub(crate) fn peek_ahead(&self, offset: usize) -> Option<(Token, Span)> {
+        let index = self.pos.checked_add(offset)?;
+        Some((*self.tokens.get(index)?, *self.spans.get(index)?))
+    }
+
     pub(crate) fn comment_spans(&self) -> Vec<Span> {
         self.tokens
             .iter()
@@ -574,9 +579,12 @@ fn match_rawstring(remainder: &[u8], lexer: &mut Lexer<Token>) -> Result<(), Lex
 #[logos(skip r"[ \t]+")]
 #[logos(utf8 = false, error = LexError)]
 pub enum Token {
+    #[token("0x[")]
+    BinaryPrefix,
     #[regex("0x[0-9a-fA-F][0-9a-fA-F_]*|(0[ob])?[0-9][0-9_]*", priority = 10)]
     Int,
     #[regex(r"([0-9][0-9_]*)*\.([0-9][0-9_]*)*([eE][+-]?[0-9_]+)?")]
+    #[regex(r"[0-9][0-9_]*[eE][+-]?[0-9_]+", priority = 10)]
     Float,
     #[regex("\n|\r\n|\x0C")]
     Newline,
@@ -683,6 +691,8 @@ pub enum Token {
     QuestionMark,
     #[token("^")]
     Caret,
+    #[token("%")]
+    Percent,
     #[token("@")]
     At,
     #[token("||")]
@@ -708,13 +718,13 @@ pub enum Token {
     /// Double quoted string interpolation $"..."
     ///
     /// The token is passed to a separate lexer and is not actually present in the result.
-    /// Unescaped double quotes are not permitted, for example, $"foo("bar")" is not allowed.
-    #[regex(r#"\$"([^"]|\\")*""#)]
+    /// A callback owns delimiters so quotes inside subexpressions are independent.
+    #[token(r#"$""#, match_interpolation)]
     DqStrInterp,
     /// Single-quoted string interpolation $'...'
     ///
     /// The token is passed to a separate lexer and is not actually present in the result.
-    #[regex(r#"\$'[^']*'"#)]
+    #[token("$'", match_interpolation)]
     SqStrInterp,
     /// Start of double-quoted string interpoloation $" (returned from separate lexing)
     DqStringInterpStart,
@@ -738,38 +748,50 @@ pub enum Token {
     Invalid,
 }
 
+fn subexpression_end(remainder: &[u8]) -> Result<usize, LexError> {
+    let mut depth = 1;
+    // Let the normal lexer own strings, comments, raw strings and nested
+    // interpolation. Their parentheses do not delimit this expression.
+    let mut lexer = Token::lexer(remainder);
+    while let Some(token) = lexer.next() {
+        match token {
+            Ok(Token::LParen) => depth += 1,
+            Ok(Token::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(lexer.span().end);
+                }
+            }
+            Err(_) => return Err(LexError::UnmatchedStrInterpLParen),
+            _ => {}
+        }
+    }
+    Err(LexError::UnmatchedStrInterpLParen)
+}
+
+fn match_interpolation(lexer: &mut Lexer<Token>) -> Result<(), LexError> {
+    let quote = lexer.slice()[1];
+    let remainder = lexer.remainder();
+    let mut pos = 0;
+    while pos < remainder.len() {
+        match remainder[pos] {
+            b'\\' if quote == b'"' => pos = (pos + 2).min(remainder.len()),
+            ch if ch == quote => {
+                lexer.bump(pos + 1);
+                return Ok(());
+            }
+            b'(' => pos += 1 + subexpression_end(&remainder[pos + 1..])?,
+            _ => pos += 1,
+        }
+    }
+    Err(LexError::UnterminatedString)
+}
+
 fn match_subexpression<'a, T: Logos<'a>>(
     remainder: &[u8],
     lexer: &mut Lexer<'a, T>,
 ) -> Result<(), LexError> {
-    let mut depth = 1;
-    let mut pos = 0;
-
-    while pos < remainder.len() {
-        match remainder[pos] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            _ => (),
-        }
-
-        if depth == 0 {
-            break;
-        }
-
-        if depth < 0 {
-            // unmatched )
-            return Err(LexError::UnmatchedStrInterpRParen);
-        }
-
-        pos += 1;
-    }
-
-    if depth > 0 {
-        // unmatched (
-        return Err(LexError::UnmatchedStrInterpLParen);
-    }
-
-    lexer.bump(pos + 1);
+    lexer.bump(subexpression_end(remainder)?);
     Ok(())
 }
 
@@ -779,7 +801,7 @@ fn match_subexpression<'a, T: Logos<'a>>(
 enum DqStrInterpToken {
     #[token(r#"$""#)]
     Start,
-    #[regex(r#"([^"\\\(]|\\["\\bnfrt\(])+"#)]
+    #[regex(r#"([^"\\\(]|\\.)+"#)]
     StringChunk,
     #[token("(", |lex| match_subexpression(lex.remainder(), lex))]
     Subexpression,
@@ -846,17 +868,31 @@ mod test {
 
     #[test]
     fn lex_string_interp_errors() {
+        for source in [br#"$"foo(1""#.as_slice(), br#"$'foo(1'"#.as_slice()] {
+            let (tokens, result) = lex(source, 0);
+            assert_eq!(
+                result.expect_err("unclosed interpolation expression").item,
+                LexError::UnmatchedStrInterpLParen,
+            );
+            assert_eq!(tokens.tokens.last(), Some(&Token::Eof));
+        }
+    }
+
+    #[test]
+    fn interpolation_owns_nested_quotes_and_expression_spans() {
         test_lex(
             br#"$"foo("baz")bar""#,
             &[
                 (Token::DqStringInterpStart, span(0, 2)),
                 (Token::StrInterpChunk, span(2, 5)),
+                (Token::StrInterpLParen, span(5, 6)),
+                (Token::DoubleQuotedString, span(6, 11)),
+                (Token::StrInterpRParen, span(11, 12)),
+                (Token::StrInterpChunk, span(12, 15)),
+                (Token::DqStrInterpEnd, span(15, 16)),
                 (Token::Eof, span(16, 16)),
             ],
-            Err(Spanned::new(
-                LexError::UnmatchedStrInterpLParen,
-                Span::new(5, 6),
-            )),
+            Ok(()),
         );
 
         test_lex(
@@ -864,12 +900,32 @@ mod test {
             &[
                 (Token::SqStringInterpStart, span(0, 2)),
                 (Token::StrInterpChunk, span(2, 5)),
+                (Token::StrInterpLParen, span(5, 6)),
+                (Token::SingleQuotedString, span(6, 11)),
+                (Token::StrInterpRParen, span(11, 12)),
+                (Token::StrInterpChunk, span(12, 15)),
+                (Token::SqStrInterpEnd, span(15, 16)),
                 (Token::Eof, span(16, 16)),
             ],
-            Err(Spanned::new(
-                LexError::UnmatchedStrInterpLParen,
-                Span::new(5, 6),
-            )),
+            Ok(()),
+        );
+    }
+
+    #[test]
+    fn nested_interpolation_keeps_delimiters_separate() {
+        let mut source = "1".to_owned();
+        for _ in 0..32 {
+            source = format!("$\"({source})\"");
+        }
+        let (tokens, result) = lex(source.as_bytes(), 0);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            tokens
+                .tokens
+                .iter()
+                .filter(|token| **token == Token::DqStringInterpStart)
+                .count(),
+            32,
         );
     }
 }

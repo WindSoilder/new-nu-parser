@@ -1,6 +1,6 @@
 ---
 source: src/test.rs
-assertion_line: 112
+assertion_line: 122
 expression: evaluate_example(path)
 input_file: tests/infer_plus.nu
 ---
@@ -69,12 +69,11 @@ input_file: tests/infer_plus.nu
 22: bottom
 23: forbidden
 24: string
-25: string
+25: any
 26: bottom
 27: forbidden
 28: int
-29: string
-30: string
+29: any
+30: any
 ==== TYPE ERRORS ====
 Error (NodeId 14): Block output type `()` does not match any of the declared output types: `T`
-Error (NodeId 28): Expected string, got int

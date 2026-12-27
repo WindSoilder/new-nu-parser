@@ -1,6 +1,6 @@
 ---
 source: src/test.rs
-assertion_line: 112
+assertion_line: 122
 expression: evaluate_example(path)
 input_file: tests/typecheck_operators.nu
 ---
@@ -321,12 +321,12 @@ input_file: tests/typecheck_operators.nu
 108: oneof<list<float>, list<int>>
 109: oneof<list<float>, list<int>>
 110: ()
-111: string
+111: error
 112: string
-113: forbidden
+113: error
 114: int
-115: string
-116: string
+115: error
+116: error
 117: ()
 118: number
 119: string
@@ -412,7 +412,7 @@ input_file: tests/typecheck_operators.nu
 199: ()
 200: ()
 ==== TYPE ERRORS ====
-Error (NodeId 114): Expected string, got int
+Error (NodeId 113): type mismatch: unsupported addition between string and int
 Error (NodeId 119): Expected number, got string
 Error (NodeId 126): Expected number, got string
 Error (NodeId 133): Expected number, got bool

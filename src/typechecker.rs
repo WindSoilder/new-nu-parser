@@ -50,6 +50,10 @@ pub enum Type {
     Bool,
     String,
     Binary,
+    Duration,
+    Filesize,
+    Datetime,
+    Glob,
     Closure,
     List(TypeId),
     /// A numeric range, distinct from a materialized list.
@@ -80,6 +84,7 @@ pub struct Types {
     pub types: Vec<Type>,
     pub node_types: Vec<TypeId>,
     pub record_types: Vec<Vec<(NodeId, TypeId)>>,
+    pub open_records: HashSet<RecordTypeId>,
     pub table_types: Vec<Vec<(NodeId, TypeId)>>,
     pub oneof_types: Vec<HashSet<TypeId>>,
     pub allof_types: Vec<HashSet<TypeId>>,
@@ -113,8 +118,13 @@ pub const BYTE_STREAM_TYPE: TypeId = TypeId::new(14);
 pub const ERROR_TYPE: TypeId = TypeId::new(15);
 pub const TOP_TYPE: TypeId = TypeId::new(16);
 pub const BOTTOM_TYPE: TypeId = TypeId::new(17);
+pub const DURATION_TYPE: TypeId = TypeId::new(18);
+pub const FILESIZE_TYPE: TypeId = TypeId::new(19);
+pub const DATETIME_TYPE: TypeId = TypeId::new(20);
+pub const GLOB_TYPE: TypeId = TypeId::new(21);
 
 pub struct Typechecker<'a> {
+    open_records: HashSet<RecordTypeId>,
     /// Immutable reference to a compiler after the name binding pass
     compiler: &'a Compiler,
 
@@ -142,10 +152,49 @@ pub struct Typechecker<'a> {
     pub errors: Vec<SourceError>,
     loop_depth: usize,
     return_types: Vec<TypeId>,
+    unit_candidates: Vec<bool>,
+    checked_modules: HashSet<NodeId>,
+    variable_definitions: Vec<Option<NodeId>>,
+    pipeline_input: TypeId,
+    input_dependencies: std::sync::Arc<[bool]>,
 }
 
 impl<'a> Typechecker<'a> {
     pub fn new(compiler: &'a Compiler) -> Self {
+        let mut variable_definitions: Vec<Option<NodeId>> = vec![None; compiler.variables.len()];
+        for (&node, &var) in &compiler.var_resolution {
+            let definition = &mut variable_definitions[var.get()];
+            if definition.is_none_or(|old| node < old) {
+                *definition = Some(node);
+            }
+        }
+        // AST children precede their parents. Pure scalar syntax can never
+        // acquire a unit through inference; do not rescan those expression
+        // trees at every binary operator.
+        let mut unit_candidates = vec![false; compiler.ast_nodes.len()];
+        for (index, node) in compiler.ast_nodes.iter().enumerate() {
+            unit_candidates[index] = match *node {
+                AstNode::Duration
+                | AstNode::Filesize
+                | AstNode::Datetime
+                | AstNode::Variable
+                | AstNode::Call(_) => true,
+                AstNode::BinaryOp { lhs, rhs, .. } => {
+                    unit_candidates[lhs.get()] || unit_candidates[rhs.get()]
+                }
+                AstNode::MemberAccess { target, .. } => unit_candidates[target.get()],
+                AstNode::PipeElement { expr, .. } => unit_candidates[expr.get()],
+                AstNode::Block(id) => compiler.blocks[id.get()]
+                    .nodes
+                    .last()
+                    .is_some_and(|node| unit_candidates[node.get()]),
+                AstNode::Record(id) => compiler.records[id.get()]
+                    .pairs
+                    .iter()
+                    .any(|(_, node)| unit_candidates[node.get()]),
+                _ => false,
+            };
+        }
         Self {
             compiler,
             types: vec![
@@ -168,9 +217,14 @@ impl<'a> Typechecker<'a> {
                 Type::Error,
                 Type::Top,
                 Type::Bottom,
+                Type::Duration,
+                Type::Filesize,
+                Type::Datetime,
+                Type::Glob,
             ],
             node_types: vec![UNKNOWN_TYPE; compiler.ast_nodes.len()],
             record_types: Vec::new(),
+            open_records: HashSet::new(),
             table_types: Vec::new(),
             oneof_types: Vec::new(),
             allof_types: Vec::new(),
@@ -186,6 +240,11 @@ impl<'a> Typechecker<'a> {
             errors: vec![],
             loop_depth: 0,
             return_types: vec![],
+            unit_candidates,
+            checked_modules: HashSet::new(),
+            variable_definitions,
+            pipeline_input: NOTHING_TYPE,
+            input_dependencies: crate::ir_generator::IrGenerator::input_dependencies(compiler),
         }
     }
 
@@ -194,6 +253,7 @@ impl<'a> Typechecker<'a> {
             types: self.types,
             node_types: self.node_types,
             record_types: self.record_types,
+            open_records: self.open_records,
             table_types: self.table_types,
             oneof_types: self.oneof_types,
             allof_types: self.allof_types,
@@ -237,12 +297,16 @@ impl<'a> Typechecker<'a> {
         result
     }
 
-    /// Typecheck AST nodes, starting from the last node
+    /// Typecheck the explicit submission root; dependency files can follow it
+    /// in the arenas without becoming the executable submission.
     pub fn typecheck(&mut self) {
-        if !self.compiler.ast_nodes.is_empty() {
-            let last = self.compiler.ast_nodes.len() - 1;
-            let last_node_id = NodeId::new(last);
-            self.typecheck_node(last_node_id);
+        for (node, value) in &self.compiler.sources.native_constants {
+            if let Some(&var) = self.compiler.var_resolution.get(node) {
+                self.variable_types[var.get()] = self.import_runtime_type(&value.get_type());
+            }
+        }
+        if let Some(root) = self.compiler.root {
+            self.typecheck_node(root);
 
             for i in 0..self.type_vars.len() {
                 let var = &self.type_vars[i];
@@ -326,8 +390,10 @@ impl<'a> Typechecker<'a> {
 
     fn typecheck_block(&mut self, node_id: NodeId, expected: TypeId) -> TypeId {
         let block = self.compiler.get_block(node_id);
+        let input = std::mem::replace(&mut self.pipeline_input, NOTHING_TYPE);
         // Header pass makes parameter and explicit output types available to forward calls.
-        for &inner in &block.nodes {
+        for &statement in &block.nodes {
+            let inner = crate::modules::unwrap_export(self.compiler, statement);
             if let AstNode::Def {
                 name,
                 params,
@@ -356,7 +422,11 @@ impl<'a> Typechecker<'a> {
         let mut terminated = false;
         for (i, inner_node_id) in block.nodes.iter().enumerate() {
             if i == block.nodes.len() - 1 && self.is_expr(*inner_node_id) {
-                self.typecheck_expr(*inner_node_id, if terminated { TOP_TYPE } else { expected });
+                self.typecheck_with_input(
+                    *inner_node_id,
+                    if terminated { TOP_TYPE } else { expected },
+                    if i == 0 { input } else { NOTHING_TYPE },
+                );
             } else {
                 self.typecheck_stmt(*inner_node_id);
             }
@@ -375,6 +445,12 @@ impl<'a> Typechecker<'a> {
         };
         self.set_node_type_id(node_id, block_type);
         block_type
+    }
+
+    fn typecheck_module(&mut self, root: NodeId) {
+        if self.checked_modules.insert(root) {
+            self.typecheck_node(root);
+        }
     }
 
     fn typecheck_stmt(&mut self, node_id: NodeId) {
@@ -401,6 +477,11 @@ impl<'a> Typechecker<'a> {
                 initializer,
                 is_mutable: _,
             } => self.typecheck_let(variable_name, ty, initializer, node_id),
+            AstNode::Const {
+                variable_name,
+                ty,
+                initializer,
+            } => self.typecheck_let(variable_name, ty, initializer, node_id),
             AstNode::Def {
                 name,
                 params,
@@ -415,6 +496,55 @@ impl<'a> Typechecker<'a> {
             AstNode::Alias { new_name, old_name } => {
                 self.typecheck_alias(new_name, old_name, node_id)
             }
+            AstNode::TypeAlias { ty, .. } => {
+                self.typecheck_type(ty);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Module { block, .. } => {
+                self.typecheck_module(block);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Use { module, .. } => {
+                if let Some(import) = self.compiler.imports.get(&node_id) {
+                    self.typecheck_module(import.module);
+                    for &body in import.modules.values() {
+                        self.typecheck_module(body);
+                    }
+                }
+                if let Some(&var) = self.compiler.var_resolution.get(&module)
+                    && let Some(values) = self.compiler.namespace_constants.get(&var)
+                {
+                    let mut fields: Vec<_> = values
+                        .iter()
+                        .filter_map(|(_, var)| {
+                            self.variable_definitions[var.get()]
+                                .map(|node| (node, self.variable_types[var.get()]))
+                        })
+                        .collect();
+                    fields.sort_by_cached_key(|(name, _)| self.compiler.get_span_contents(*name));
+                    let record = RecordTypeId::new(self.record_types.len());
+                    self.record_types.push(fields);
+                    self.variable_types[var.get()] = self.push_type(Type::Record(record));
+                }
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Export { inner } => {
+                self.typecheck_stmt(inner);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Hide { names } => {
+                self.typecheck_node(names);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::OverlayNew { .. } => self.set_node_type_id(node_id, NONE_TYPE),
+            AstNode::OverlayUse { module, members } => {
+                self.typecheck_expr(module, TOP_TYPE);
+                if let Some(members) = members {
+                    self.typecheck_expr(members, TOP_TYPE);
+                }
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::OverlayHide { .. } => self.set_node_type_id(node_id, NONE_TYPE),
             AstNode::For {
                 variable,
                 range,
@@ -433,8 +563,15 @@ impl<'a> Typechecker<'a> {
                     self.set_node_type_id(variable, type_id);
                 } else {
                     self.variable_types[var_id.get()] = ANY_TYPE;
-                    self.set_node_type_id(variable, ERROR_TYPE);
-                    self.error("For loop range is not a list", range);
+                    if matches!(
+                        self.type_of(range),
+                        Type::Any | Type::Unknown | Type::Var(_)
+                    ) {
+                        self.set_node_type_id(variable, ANY_TYPE);
+                    } else {
+                        self.set_node_type_id(variable, ERROR_TYPE);
+                        self.error("For loop range is not a list", range);
+                    }
                 }
 
                 self.loop_depth += 1;
@@ -477,13 +614,38 @@ impl<'a> Typechecker<'a> {
         }
     }
 
+    fn typecheck_with_input(&mut self, node: NodeId, expected: TypeId, input: TypeId) -> TypeId {
+        let outer = std::mem::replace(&mut self.pipeline_input, input);
+        let result = self.typecheck_expr(node, expected);
+        self.pipeline_input = outer;
+        result
+    }
+
+    fn typecheck_block_with_input(
+        &mut self,
+        node: NodeId,
+        expected: TypeId,
+        input: TypeId,
+    ) -> TypeId {
+        let outer = std::mem::replace(&mut self.pipeline_input, input);
+        let result = self.typecheck_block(node, expected);
+        self.pipeline_input = outer;
+        result
+    }
+
     fn typecheck_expr(&mut self, node_id: NodeId, expected: TypeId) -> TypeId {
         let error_count = self.errors.len();
+        let input = std::mem::replace(&mut self.pipeline_input, NOTHING_TYPE);
         let ty_id = match self.compiler.ast_nodes[node_id.get()] {
-            AstNode::Block(_) => self.typecheck_block(node_id, expected),
+            AstNode::Block(_) => self.typecheck_block_with_input(node_id, expected, input),
             AstNode::Null => NOTHING_TYPE,
             AstNode::Int => INT_TYPE,
             AstNode::Float => FLOAT_TYPE,
+            AstNode::Duration => DURATION_TYPE,
+            AstNode::Filesize => FILESIZE_TYPE,
+            AstNode::Datetime => DATETIME_TYPE,
+            AstNode::Binary => BINARY_TYPE,
+            AstNode::CellPath => CELLPATH_TYPE,
             AstNode::True | AstNode::False => BOOL_TYPE,
             AstNode::String | AstNode::RawString => STRING_TYPE,
             AstNode::Table(_) => {
@@ -579,6 +741,20 @@ impl<'a> Typechecker<'a> {
                     self.push_type(Type::List(elem))
                 }
             }
+            AstNode::Not(operand) => {
+                self.typecheck_expr(operand, BOOL_TYPE);
+                BOOL_TYPE
+            }
+            AstNode::RangeBounds {
+                start, next, end, ..
+            } => {
+                let mut elem = INT_TYPE;
+                for bound in [start, next, end].into_iter().flatten() {
+                    let ty = self.typecheck_expr(bound, NUMBER_TYPE);
+                    elem = self.numeric_op_type(elem, ty);
+                }
+                self.push_type(Type::Range(elem))
+            }
             AstNode::Range { lhs, rhs } => {
                 let mut bounds = vec![lhs];
                 let mut end = rhs;
@@ -596,7 +772,10 @@ impl<'a> Typechecker<'a> {
             }
             AstNode::MemberAccess { target, field } => {
                 let target_ty = self.typecheck_expr(target, TOP_TYPE);
-                self.member_type(target_ty, field, false)
+                let optional = self.compiler.optional_fields.contains(&field);
+                let propagated =
+                    self.types[target_ty.get()] == Type::Nothing && self.optional_path(target);
+                self.member_type(target_ty, field, optional || propagated)
             }
             AstNode::Record(_) => {
                 let pairs = &self.compiler.get_record(node_id).pairs;
@@ -612,8 +791,9 @@ impl<'a> Typechecker<'a> {
             AstNode::Pipeline(pipeline_id) => {
                 let pipeline = &self.compiler.pipelines[pipeline_id.get()];
                 let expressions = pipeline.get_expressions();
+                let mut current = input;
                 for inner in expressions {
-                    self.typecheck_expr(*inner, TOP_TYPE);
+                    current = self.typecheck_with_input(*inner, TOP_TYPE, current);
                 }
 
                 // pipeline type is the type of the last expression, since blocks
@@ -633,15 +813,25 @@ impl<'a> Typechecker<'a> {
                         _ => self.error("Invalid redirection", redirection),
                     }
                 }
-                self.typecheck_expr(expr, expected)
+                self.typecheck_with_input(expr, expected, input)
             }
             AstNode::Try {
                 try_block,
                 catch_block,
                 finally_block,
             } => {
-                let body = self.typecheck_block(try_block, expected);
-                let caught = catch_block.map(|block| self.typecheck_block(block, expected));
+                let body = self.typecheck_block_with_input(try_block, expected, input);
+                let caught = catch_block.map(|catch| {
+                    if let AstNode::Closure { params, block } = *self.compiler.get_node(catch) {
+                        if let Some(params) = params {
+                            self.typecheck_node(params);
+                        }
+                        self.set_node_type_id(catch, CLOSURE_TYPE);
+                        self.typecheck_block_with_input(block, expected, ANY_TYPE)
+                    } else {
+                        self.typecheck_block_with_input(catch, expected, ANY_TYPE)
+                    }
+                });
                 let final_type = finally_block.map(|block| self.typecheck_block(block, TOP_TYPE));
                 if final_type == Some(BOTTOM_TYPE) {
                     BOTTOM_TYPE
@@ -661,7 +851,7 @@ impl<'a> Typechecker<'a> {
 
                 let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
                 let returns = std::mem::take(&mut self.return_types);
-                self.typecheck_node(block);
+                self.typecheck_block_with_input(block, TOP_TYPE, ANY_TYPE);
                 self.return_types = returns;
                 self.loop_depth = loop_depth;
                 CLOSURE_TYPE
@@ -687,13 +877,18 @@ impl<'a> Typechecker<'a> {
                 LIST_ANY_TYPE
             }
             AstNode::Variable => {
-                let var_id = self
+                if let Some(ty) = self
                     .compiler
                     .var_resolution
                     .get(&node_id)
-                    .expect("missing resolved variable");
-
-                self.variable_types[var_id.get()]
+                    .and_then(|var| self.variable_types.get(var.get()))
+                    .copied()
+                {
+                    ty
+                } else {
+                    self.error("Unresolved variable", node_id);
+                    ERROR_TYPE
+                }
             }
             AstNode::If {
                 condition,
@@ -702,14 +897,19 @@ impl<'a> Typechecker<'a> {
             } => {
                 self.typecheck_expr(condition, BOOL_TYPE);
 
-                let then_type_id = self.typecheck_block(then_block, expected);
+                let then_type_id = self.typecheck_block_with_input(then_block, expected, input);
+                let known_condition = match self.compiler.get_node(condition) {
+                    AstNode::True => Some(true),
+                    AstNode::False => Some(false),
+                    _ => None,
+                };
 
                 if let Some(else_blk) = else_block {
                     let else_type_id =
                         if let AstNode::Block(_) = self.compiler.ast_nodes[else_blk.get()] {
-                            self.typecheck_block(else_blk, expected)
+                            self.typecheck_block_with_input(else_blk, expected, input)
                         } else {
-                            self.typecheck_expr(else_blk, expected)
+                            self.typecheck_with_input(else_blk, expected, input)
                         };
                     let mut types = HashSet::new();
                     types.insert(then_type_id);
@@ -721,20 +921,48 @@ impl<'a> Typechecker<'a> {
                     let mut types = HashSet::new();
                     types.insert(then_type_id);
                     types.insert(NONE_TYPE);
-                    self.create_oneof(types)
+                    if known_condition == Some(true) {
+                        then_type_id
+                    } else {
+                        self.create_oneof(types)
+                    }
                 } else {
                     NONE_TYPE
                 }
             }
             AstNode::Call(_) => {
                 let parts = self.compiler.get_call(node_id).parts.clone();
-                self.typecheck_call(&parts, node_id)
+                self.typecheck_call(&parts, node_id, input)
             }
+            AstNode::Where { call } => self.typecheck_expr(call, expected),
+            AstNode::Run { call } => self.typecheck_expr(call, expected),
+            AstNode::Source { .. } | AstNode::SourceEnv { .. } => {
+                if self.compiler.sources.noops.contains(&node_id) {
+                    NONE_TYPE
+                } else {
+                    match self.compiler.sources.sourced.get(&node_id) {
+                        Some(&root) => self.typecheck_block(root, expected),
+                        None => {
+                            self.error("Source file was not prepared", node_id);
+                            ERROR_TYPE
+                        }
+                    }
+                }
+            }
+            AstNode::ExportEnv { block } => {
+                self.typecheck_node(block);
+                NONE_TYPE
+            }
+            AstNode::OverlayNew { .. } => NONE_TYPE,
             AstNode::Match(_) => {
                 let match_node = self.compiler.get_match(node_id);
                 // Check all the output types of match
-                let output_types =
-                    self.typecheck_match(&match_node.target, &match_node.match_arms, expected);
+                let output_types = self.typecheck_match(
+                    &match_node.target,
+                    &match_node.match_arms,
+                    &match_node.guards,
+                    expected,
+                );
                 if output_types.is_empty() {
                     NOTHING_TYPE
                 } else {
@@ -805,6 +1033,11 @@ impl<'a> Typechecker<'a> {
             AstNode::Null
                 | AstNode::Int
                 | AstNode::Float
+                | AstNode::Duration
+                | AstNode::Filesize
+                | AstNode::Datetime
+                | AstNode::Binary
+                | AstNode::CellPath
                 | AstNode::True
                 | AstNode::False
                 | AstNode::String
@@ -816,11 +1049,18 @@ impl<'a> Typechecker<'a> {
                 | AstNode::Pipeline(_)
                 | AstNode::Block(_)
                 | AstNode::Closure { .. }
+                | AstNode::Not(_)
+                | AstNode::RangeBounds { .. }
                 | AstNode::BinaryOp { .. }
                 | AstNode::If { .. }
                 | AstNode::Try { .. }
                 | AstNode::PipeElement { .. }
                 | AstNode::Call(_)
+                | AstNode::Where { .. }
+                | AstNode::Run { .. }
+                | AstNode::Source { .. }
+                | AstNode::SourceEnv { .. }
+                | AstNode::ExportEnv { .. }
                 | AstNode::Match(_)
                 | AstNode::StringInterp(_)
                 | AstNode::Range { .. }
@@ -832,12 +1072,16 @@ impl<'a> Typechecker<'a> {
         &mut self,
         target: &NodeId,
         arms: &[(NodeId, NodeId)],
+        guards: &[Option<NodeId>],
         expected: TypeId,
     ) -> HashSet<TypeId> {
         let target_type = self.typecheck_expr(*target, TOP_TYPE);
         let mut outputs = HashSet::new();
-        for &(pattern, result) in arms {
+        for (index, &(pattern, result)) in arms.iter().enumerate() {
             self.typecheck_pattern(pattern, target_type);
+            if let Some(guard) = guards[index] {
+                self.typecheck_expr(guard, BOOL_TYPE);
+            }
             let output = self.typecheck_expr(result, expected);
             self.add_resolved_types(&mut outputs, &output);
         }
@@ -852,6 +1096,12 @@ impl<'a> Typechecker<'a> {
                 }
                 target
             }
+            AstNode::RestPattern(variable) => {
+                if let Some(variable) = variable {
+                    self.typecheck_pattern(*variable, target);
+                }
+                target
+            }
             AstNode::Name | AstNode::String if self.compiler.get_span_contents(node) == b"_" => {
                 ANY_TYPE
             }
@@ -862,10 +1112,17 @@ impl<'a> Typechecker<'a> {
                 } else {
                     ANY_TYPE
                 };
+                let list_type = self.push_type(Type::List(elem));
                 for &item in &self.compiler.lists[id.get()].items {
-                    self.typecheck_pattern(item, elem);
+                    let target = if matches!(self.compiler.get_node(item), AstNode::RestPattern(_))
+                    {
+                        list_type
+                    } else {
+                        elem
+                    };
+                    self.typecheck_pattern(item, target);
                 }
-                self.push_type(Type::List(elem))
+                list_type
             }
             AstNode::Record(id) => {
                 let mut fields = vec![];
@@ -888,6 +1145,14 @@ impl<'a> Typechecker<'a> {
                 self.record_types.push(fields);
                 self.push_type(Type::Record(RecordTypeId::new(self.record_types.len() - 1)))
             }
+            AstNode::RangeBounds {
+                start, next, end, ..
+            } => {
+                for bound in [*start, *next, *end].into_iter().flatten() {
+                    self.typecheck_expr(bound, NUMBER_TYPE);
+                }
+                NUMBER_TYPE
+            }
             AstNode::Range { lhs, rhs } => {
                 self.typecheck_expr(*lhs, NUMBER_TYPE);
                 self.typecheck_expr(*rhs, NUMBER_TYPE);
@@ -904,21 +1169,60 @@ impl<'a> Typechecker<'a> {
         }
     }
 
+    fn typecheck_membership(&mut self, lhs: NodeId, op: NodeId, rhs: NodeId) -> TypeId {
+        let rhs_type = self.typecheck_expr(rhs, TOP_TYPE);
+        match self.types[rhs_type.get()] {
+            Type::String | Type::Record(_) => {
+                self.typecheck_expr(lhs, STRING_TYPE);
+                BOOL_TYPE
+            }
+            Type::List(elem_ty) | Type::Range(elem_ty) => {
+                self.typecheck_expr(lhs, elem_ty);
+                BOOL_TYPE
+            }
+            Type::Any | Type::Bottom => {
+                self.typecheck_expr(lhs, TOP_TYPE);
+                BOOL_TYPE
+            }
+            _ => {
+                self.binary_op_err("list/string operation", lhs, op, rhs);
+                ERROR_TYPE
+            }
+        }
+    }
+
     fn typecheck_binary_op(&mut self, lhs: NodeId, op: NodeId, rhs: NodeId) -> TypeId {
         self.set_node_type_id(op, FORBIDDEN_TYPE);
+
+        if self.has_unit_operand(lhs) || self.has_unit_operand(rhs) {
+            let operator = *self.compiler.get_node(op);
+            if matches!(
+                operator,
+                AstNode::Plus
+                    | AstNode::Minus
+                    | AstNode::Multiply
+                    | AstNode::Divide
+                    | AstNode::FloorDiv
+                    | AstNode::Modulo
+                    | AstNode::LessThan
+                    | AstNode::GreaterThan
+                    | AstNode::LessThanOrEqual
+                    | AstNode::GreaterThanOrEqual
+            ) {
+                let left = self.typecheck_expr(lhs, TOP_TYPE);
+                let right = self.typecheck_expr(rhs, TOP_TYPE);
+                if self.type_contains_unit(left) || self.type_contains_unit(right) {
+                    return self.unit_binary_type(left, operator, right, lhs, op, rhs);
+                }
+            }
+        }
 
         // TODO: better error messages for type mismatches, the previous messages were better
         match self.compiler.ast_nodes[op.get()] {
             AstNode::Equal | AstNode::NotEqual => {
-                let lhs_ty = self.typecheck_expr(lhs, TOP_TYPE);
-                let rhs_ty = self.typecheck_expr(rhs, TOP_TYPE);
-                if !(self.is_subtype(lhs_ty, rhs_ty)
-                    || self.is_subtype(rhs_ty, lhs_ty)
-                    || (self.is_subtype(lhs_ty, NUMBER_TYPE)
-                        && self.is_subtype(rhs_ty, NUMBER_TYPE)))
-                {
-                    self.binary_op_err("incompatible types for equal", lhs, op, rhs);
-                }
+                // Nu equality is defined across value kinds (unlike arithmetic).
+                self.typecheck_expr(lhs, TOP_TYPE);
+                self.typecheck_expr(rhs, TOP_TYPE);
                 BOOL_TYPE
             }
             AstNode::LessThan
@@ -942,39 +1246,29 @@ impl<'a> Typechecker<'a> {
                 let lhs_ty = self.typecheck_expr(lhs, NUMBER_TYPE);
                 let rhs_ty = self.typecheck_expr(rhs, NUMBER_TYPE);
 
-                match (self.types[lhs_ty.get()], self.types[rhs_ty.get()]) {
-                    (Type::Int, Type::Int) => INT_TYPE,
-                    (Type::Int, Type::Float) => FLOAT_TYPE,
-                    (Type::Float, Type::Int) => FLOAT_TYPE,
-                    (Type::Float, Type::Float) => FLOAT_TYPE,
-                    _ => NUMBER_TYPE,
-                }
+                self.numeric_op_type(lhs_ty, rhs_ty)
             }
             AstNode::RegexMatch | AstNode::NotRegexMatch => {
                 self.typecheck_expr(lhs, STRING_TYPE);
                 self.typecheck_expr(rhs, STRING_TYPE);
                 BOOL_TYPE
             }
-            AstNode::In => {
-                let rhs_type = self.typecheck_expr(rhs, TOP_TYPE);
-                match self.types[rhs_type.get()] {
-                    Type::String => {
-                        self.typecheck_expr(lhs, STRING_TYPE);
-                        BOOL_TYPE
-                    }
-                    Type::List(elem_ty) | Type::Range(elem_ty) => {
-                        self.typecheck_expr(lhs, elem_ty);
-                        BOOL_TYPE
-                    }
-                    Type::Any | Type::Bottom => {
-                        self.typecheck_expr(lhs, TOP_TYPE);
-                        BOOL_TYPE
-                    }
-                    _ => {
-                        self.binary_op_err("list/string operation", lhs, op, rhs);
-                        ERROR_TYPE
-                    }
-                }
+            AstNode::Has | AstNode::NotHas => self.typecheck_membership(rhs, op, lhs),
+            AstNode::In | AstNode::NotIn => self.typecheck_membership(lhs, op, rhs),
+            AstNode::StartsWith
+            | AstNode::NotStartsWith
+            | AstNode::EndsWith
+            | AstNode::NotEndsWith => {
+                self.typecheck_expr(lhs, STRING_TYPE);
+                self.typecheck_expr(rhs, STRING_TYPE);
+                BOOL_TYPE
+            }
+            AstNode::OlderThan | AstNode::NewerThan => {
+                self.typecheck_expr(lhs, DATETIME_TYPE);
+                let expected =
+                    self.create_oneof([DATETIME_TYPE, DURATION_TYPE].into_iter().collect());
+                self.typecheck_expr(rhs, expected);
+                BOOL_TYPE
             }
             AstNode::And | AstNode::Xor | AstNode::Or => {
                 self.typecheck_expr(lhs, BOOL_TYPE);
@@ -982,44 +1276,12 @@ impl<'a> Typechecker<'a> {
                 BOOL_TYPE
             }
             AstNode::Plus => {
-                let mut types = HashSet::new();
-                types.insert(STRING_TYPE);
-                types.insert(NUMBER_TYPE);
-                let common_ty = self.create_oneof(types);
-
-                let lhs_ty = self.typecheck_expr(lhs, common_ty);
-                let lhs_bottom = self.is_subtype(lhs_ty, BOTTOM_TYPE);
-                if !lhs_bottom && self.is_subtype(lhs_ty, STRING_TYPE) {
-                    self.typecheck_expr(rhs, STRING_TYPE);
-                    STRING_TYPE
-                } else if !lhs_bottom && self.is_subtype(lhs_ty, NUMBER_TYPE) {
-                    let rhs_ty = self.typecheck_expr(rhs, NUMBER_TYPE);
-                    self.numeric_op_type(lhs_ty, rhs_ty)
-                } else {
-                    let rhs_ty = self.typecheck_expr(rhs, common_ty);
-                    let rhs_bottom = self.is_subtype(rhs_ty, BOTTOM_TYPE);
-                    if !rhs_bottom && self.is_subtype(rhs_ty, STRING_TYPE) {
-                        if !self.constrain_subtype(lhs_ty, STRING_TYPE) {
-                            self.error(
-                                format!("Expected string, got {}", self.type_to_string(lhs_ty)),
-                                lhs,
-                            );
-                        }
-                        STRING_TYPE
-                    } else if !rhs_bottom && self.is_subtype(rhs_ty, NUMBER_TYPE) {
-                        if !self.constrain_subtype(lhs_ty, NUMBER_TYPE) {
-                            self.error(
-                                format!("Expected number, got {}", self.type_to_string(lhs_ty)),
-                                lhs,
-                            );
-                        }
-                        self.numeric_op_type(lhs_ty, rhs_ty)
-                    } else if lhs_bottom && rhs_bottom {
-                        common_ty
-                    } else {
-                        ERROR_TYPE
-                    }
-                }
+                let left = self.typecheck_expr(lhs, TOP_TYPE);
+                let right = self.typecheck_expr(rhs, TOP_TYPE);
+                self.plus_type(left, right).unwrap_or_else(|| {
+                    self.binary_op_err("addition", lhs, op, rhs);
+                    ERROR_TYPE
+                })
             }
             AstNode::Append => {
                 // TODO cache these two types
@@ -1053,20 +1315,233 @@ impl<'a> Typechecker<'a> {
         }
     }
 
+    fn plus_type(&mut self, left: TypeId, right: TypeId) -> Option<TypeId> {
+        if matches!(
+            self.types[left.get()],
+            Type::Any | Type::Unknown | Type::Var(_)
+        ) || matches!(
+            self.types[right.get()],
+            Type::Any | Type::Unknown | Type::Var(_)
+        ) {
+            return Some(ANY_TYPE);
+        }
+        if let Type::OneOf(id) = self.types[left.get()] {
+            let members = self.oneof_types[id.get()].clone();
+            let outputs = members
+                .into_iter()
+                .filter_map(|left| self.plus_type(left, right))
+                .collect();
+            let result = self.create_oneof(outputs);
+            return (result != BOTTOM_TYPE).then_some(result);
+        }
+        if let Type::OneOf(id) = self.types[right.get()] {
+            let members = self.oneof_types[id.get()].clone();
+            let outputs = members
+                .into_iter()
+                .filter_map(|right| self.plus_type(left, right))
+                .collect();
+            let result = self.create_oneof(outputs);
+            return (result != BOTTOM_TYPE).then_some(result);
+        }
+        if self.is_subtype(left, NUMBER_TYPE) && self.is_subtype(right, NUMBER_TYPE) {
+            Some(self.numeric_op_type(left, right))
+        } else if self.types[left.get()] == Type::String && self.types[right.get()] == Type::String
+        {
+            Some(STRING_TYPE)
+        } else {
+            None
+        }
+    }
+
+    fn optional_path(&self, mut node: NodeId) -> bool {
+        while let AstNode::MemberAccess { target, field } = *self.compiler.get_node(node) {
+            if self.compiler.optional_fields.contains(&field) {
+                return true;
+            }
+            node = target;
+        }
+        false
+    }
+
+    fn type_contains_unit(&self, ty: TypeId) -> bool {
+        let mut pending = vec![ty];
+        let mut visited = HashSet::new();
+        while let Some(ty) = pending.pop() {
+            if !visited.insert(ty) {
+                continue;
+            }
+            match self.types[ty.get()] {
+                Type::Duration | Type::Filesize | Type::Datetime => return true,
+                Type::Var(id) => pending.push(self.type_vars[id.get()].lower_bound),
+                Type::OneOf(id) => pending.extend(self.oneof_types[id.get()].iter().copied()),
+                Type::AllOf(id) => pending.extend(self.allof_types[id.get()].iter().copied()),
+                Type::Record(id) => {
+                    pending.extend(self.record_types[id.get()].iter().map(|(_, ty)| *ty))
+                }
+                Type::Ref(id) => {
+                    if let TypeDecl::Alias(node) = self.compiler.type_decls[id.get()] {
+                        pending.push(self.type_id_of(node));
+                    }
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+
+    fn has_unit_operand(&self, node: NodeId) -> bool {
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            if !self.unit_candidates[node.get()] {
+                continue;
+            }
+            if self.type_contains_unit(self.type_id_of(node)) {
+                return true;
+            }
+            match *self.compiler.get_node(node) {
+                AstNode::Duration | AstNode::Filesize | AstNode::Datetime => return true,
+                AstNode::Variable => {
+                    if self
+                        .compiler
+                        .var_resolution
+                        .get(&node)
+                        .is_some_and(|var| self.type_contains_unit(self.variable_types[var.get()]))
+                    {
+                        return true;
+                    }
+                }
+                AstNode::PipeElement { expr, .. } => pending.push(expr),
+                AstNode::Block(id) => {
+                    pending.extend(self.compiler.blocks[id.get()].nodes.last().copied())
+                }
+                AstNode::BinaryOp { lhs, rhs, .. } => pending.extend([lhs, rhs]),
+                AstNode::MemberAccess { target, .. } => pending.push(target),
+                AstNode::Record(id) => pending.extend(
+                    self.compiler.records[id.get()]
+                        .pairs
+                        .iter()
+                        .map(|(_, value)| *value),
+                ),
+                AstNode::Call(_) => {
+                    if let Some(resolution) = self.compiler.call_resolution.get(&node) {
+                        match resolution.decl_id {
+                            Decl::Custom(id) => {
+                                if self.decl_types[id.get()]
+                                    .iter()
+                                    .any(|io| self.type_contains_unit(io.out_type))
+                                {
+                                    return true;
+                                }
+                            }
+                            Decl::Builtin(id) => {
+                                if self.compiler.builtin_signatures.get(&id).is_some_and(
+                                    |signature| {
+                                        signature.input_output_types.iter().any(|(_, output)| {
+                                            matches!(
+                                                output,
+                                                nu_protocol::Type::Date
+                                                    | nu_protocol::Type::Duration
+                                                    | nu_protocol::Type::Filesize
+                                            )
+                                        })
+                                    },
+                                ) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+
+    fn unit_binary_type(
+        &mut self,
+        left: TypeId,
+        operator: AstNode,
+        right: TypeId,
+        lhs: NodeId,
+        op: NodeId,
+        rhs: NodeId,
+    ) -> TypeId {
+        use AstNode::{
+            AddAssignment, Divide, DivideAssignment, FloorDiv, GreaterThan, GreaterThanOrEqual,
+            LessThan, LessThanOrEqual, Minus, Modulo, Multiply, MultiplyAssignment, Plus,
+            SubtractAssignment,
+        };
+        let (a, b) = (self.types[left.get()], self.types[right.get()]);
+        let numeric = |ty| matches!(ty, Type::Int | Type::Float | Type::Number);
+        let unit = |ty| matches!(ty, Type::Duration | Type::Filesize);
+        let dynamic = |ty| matches!(ty, Type::Any | Type::Unknown | Type::Bottom | Type::Var(_));
+        let comparison = matches!(
+            operator,
+            LessThan | GreaterThan | LessThanOrEqual | GreaterThanOrEqual
+        );
+        if dynamic(a) || dynamic(b) {
+            return if comparison { BOOL_TYPE } else { ANY_TYPE };
+        }
+        let result = if comparison && (a == b || numeric(a) && numeric(b)) {
+            Some(BOOL_TYPE)
+        } else {
+            match operator {
+                Plus | AddAssignment if unit(a) && a == b => Some(left),
+                Plus | AddAssignment
+                    if matches!(
+                        (a, b),
+                        (Type::Datetime, Type::Duration) | (Type::Duration, Type::Datetime)
+                    ) =>
+                {
+                    Some(DATETIME_TYPE)
+                }
+                Minus | SubtractAssignment if a == Type::Datetime && b == Type::Datetime => {
+                    Some(DURATION_TYPE)
+                }
+                Minus | SubtractAssignment if a == Type::Datetime && b == Type::Duration => {
+                    Some(DATETIME_TYPE)
+                }
+                Minus | SubtractAssignment if unit(a) && a == b => Some(left),
+                Multiply | MultiplyAssignment if unit(a) && numeric(b) => Some(left),
+                Multiply | MultiplyAssignment if numeric(a) && unit(b) => Some(right),
+                Divide | DivideAssignment if unit(a) && a == b => Some(FLOAT_TYPE),
+                FloorDiv if unit(a) && a == b => Some(INT_TYPE),
+                Divide | DivideAssignment | FloorDiv | Modulo if unit(a) && numeric(b) => {
+                    Some(left)
+                }
+                Modulo if unit(a) && a == b => Some(left),
+                _ => None,
+            }
+        };
+        result.unwrap_or_else(|| {
+            self.binary_op_err("incompatible scalar operation", lhs, op, rhs);
+            ERROR_TYPE
+        })
+    }
+
     fn member_type(&mut self, target: TypeId, field: NodeId, allow_missing: bool) -> TypeId {
         let numeric = matches!(self.compiler.get_node(field), AstNode::Int);
         let name = crate::runtime::field_name(self.compiler, field);
         self.set_node_type_id(field, if numeric { INT_TYPE } else { STRING_TYPE });
         match self.types[target.get()] {
             Type::Any | Type::Unknown => ANY_TYPE,
+            Type::Nothing if allow_missing => NOTHING_TYPE,
             Type::Record(id) if !numeric => {
+                if self.open_records.contains(&id) {
+                    return ANY_TYPE;
+                }
                 let found = self.record_types[id.get()]
                     .iter()
                     .find(|(node, _)| crate::runtime::field_name(self.compiler, *node) == name)
                     .map(|(_, ty)| *ty);
                 found.unwrap_or_else(|| {
                     if allow_missing {
-                        ANY_TYPE
+                        if self.compiler.optional_fields.contains(&field) {
+                            NOTHING_TYPE
+                        } else {
+                            ANY_TYPE
+                        }
                     } else {
                         self.error(format!("Record has no field `{name}`"), field);
                         ERROR_TYPE
@@ -1158,9 +1633,17 @@ impl<'a> Typechecker<'a> {
                 }
                 lhs_ty
             }
-            AstNode::AddAssignment if self.is_subtype(lhs_ty, STRING_TYPE) => {
+            AstNode::AddAssignment if self.types[lhs_ty.get()] == Type::String => {
                 self.typecheck_expr(rhs, STRING_TYPE);
                 STRING_TYPE
+            }
+            _ if matches!(
+                self.types[lhs_ty.get()],
+                Type::Duration | Type::Filesize | Type::Datetime
+            ) =>
+            {
+                let right = self.typecheck_expr(rhs, TOP_TYPE);
+                self.unit_binary_type(lhs_ty, assignment, right, lhs, op, rhs)
             }
             _ => {
                 if !self.constrain_subtype(lhs_ty, NUMBER_TYPE) {
@@ -1204,6 +1687,15 @@ impl<'a> Typechecker<'a> {
     }
 
     fn numeric_op_type(&self, lhs: TypeId, rhs: TypeId) -> TypeId {
+        if matches!(
+            self.types[lhs.get()],
+            Type::Any | Type::Unknown | Type::Var(_)
+        ) || matches!(
+            self.types[rhs.get()],
+            Type::Any | Type::Unknown | Type::Var(_)
+        ) {
+            return ANY_TYPE;
+        }
         match (self.types[lhs.get()], self.types[rhs.get()]) {
             (Type::Int, Type::Int) => INT_TYPE,
             (Type::Int, Type::Float) => FLOAT_TYPE,
@@ -1252,7 +1744,12 @@ impl<'a> Typechecker<'a> {
         }
         let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let outer_returns = std::mem::take(&mut self.return_types);
-        self.typecheck_node(block);
+        let input = if in_out_types.is_empty() {
+            ANY_TYPE
+        } else {
+            self.create_oneof(in_out_types.iter().map(|io| io.in_type).collect())
+        };
+        self.typecheck_block_with_input(block, TOP_TYPE, input);
         let mut return_types: HashSet<_> = std::mem::replace(&mut self.return_types, outer_returns)
             .into_iter()
             .collect();
@@ -1321,6 +1818,23 @@ impl<'a> Typechecker<'a> {
     }
 
     fn check_arg_type(&mut self, arg: NodeId, expected: TypeId) {
+        // Runtime CellPath conversion accepts a dynamic string or nonnegative
+        // integer as one member. Literal arguments are shaped by the resolver.
+        if self.types[expected.get()] == Type::CellPath {
+            let actual = self.typecheck_expr(arg, TOP_TYPE);
+            if matches!(
+                self.types[actual.get()],
+                Type::String
+                    | Type::Int
+                    | Type::Number
+                    | Type::CellPath
+                    | Type::Any
+                    | Type::Unknown
+                    | Type::Var(_)
+            ) {
+                return;
+            }
+        }
         if matches!(
             self.compiler.ast_nodes[arg.get()],
             AstNode::Name
@@ -1396,7 +1910,11 @@ impl<'a> Typechecker<'a> {
             nu_protocol::Type::Float => FLOAT_TYPE,
             nu_protocol::Type::Number => NUMBER_TYPE,
             nu_protocol::Type::Bool => BOOL_TYPE,
-            nu_protocol::Type::String | nu_protocol::Type::Glob => STRING_TYPE,
+            nu_protocol::Type::String => STRING_TYPE,
+            nu_protocol::Type::Glob => GLOB_TYPE,
+            nu_protocol::Type::Date => DATETIME_TYPE,
+            nu_protocol::Type::Duration => DURATION_TYPE,
+            nu_protocol::Type::Filesize => FILESIZE_TYPE,
             nu_protocol::Type::Binary => BINARY_TYPE,
             nu_protocol::Type::Closure => CLOSURE_TYPE,
             nu_protocol::Type::CellPath => CELLPATH_TYPE,
@@ -1408,7 +1926,64 @@ impl<'a> Typechecker<'a> {
         }
     }
 
-    fn typecheck_call(&mut self, parts: &[NodeId], node_id: NodeId) -> TypeId {
+    fn runtime_input_type(&self, ty: TypeId, depth: usize) -> nu_protocol::Type {
+        use nu_protocol::Type as N;
+        if depth > self.types.len() {
+            return N::Any;
+        }
+        let nested = |ty| self.runtime_input_type(ty, depth + 1);
+        match self.types[ty.get()] {
+            Type::None | Type::Nothing => N::Nothing,
+            Type::Int => N::Int,
+            Type::Float => N::Float,
+            Type::Number => N::Number,
+            Type::String => N::String,
+            Type::Bool => N::Bool,
+            Type::Binary => N::Binary,
+            Type::Duration => N::Duration,
+            Type::Filesize => N::Filesize,
+            Type::Datetime => N::Date,
+            Type::Glob => N::Glob,
+            Type::Closure => N::Closure,
+            Type::CellPath => N::CellPath,
+            Type::Range(_) => N::Range,
+            Type::List(elem) => N::list(nested(elem)),
+            Type::OneOf(id) => N::one_of(self.oneof_types[id.get()].iter().copied().map(nested)),
+            Type::Record(id) => N::Record(
+                self.record_types[id.get()]
+                    .iter()
+                    .map(|(node, ty)| {
+                        (
+                            crate::runtime::field_name(self.compiler, *node),
+                            nested(*ty),
+                        )
+                    })
+                    .collect(),
+            ),
+            Type::Table(id) => N::Table(
+                self.table_types[id.get()]
+                    .iter()
+                    .map(|(node, ty)| {
+                        (
+                            crate::runtime::field_name(self.compiler, *node),
+                            nested(*ty),
+                        )
+                    })
+                    .collect(),
+            ),
+            Type::Var(id) => nested(self.type_vars[id.get()].lower_bound),
+            _ => N::Any,
+        }
+    }
+
+    fn typecheck_call(&mut self, parts: &[NodeId], node_id: NodeId, input: TypeId) -> TypeId {
+        // Arguments reading $in consume the pipeline through a value capture;
+        // they do not require the called command to accept that pipeline type.
+        let input = if self.input_dependencies[node_id.get()] {
+            NOTHING_TYPE
+        } else {
+            input
+        };
         if self.compiler.prepared_plugin_imports.contains_key(&node_id) {
             return NOTHING_TYPE;
         }
@@ -1456,7 +2031,7 @@ impl<'a> Typechecker<'a> {
                             value,
                         } => (
                             value.iter().copied().collect(),
-                            signature.named[*p].arg.unwrap_or(Type::Any),
+                            signature.named[*p].arg.unwrap_or(Type::Bool),
                         ),
                         ResolvedArg::RestParam { values, .. } => (
                             values.clone(),
@@ -1476,26 +2051,25 @@ impl<'a> Typechecker<'a> {
                         }
                     }
                 }
-                let outputs = self
+                let input_type = self.runtime_input_type(input, 0);
+                let output = self
                     .compiler
                     .builtin_signatures
                     .get(&id)
-                    .map(|signature| {
-                        signature
-                            .input_output_types
-                            .iter()
-                            .map(|(_, output)| output.clone())
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                if outputs.is_empty() {
-                    return ANY_TYPE;
+                    .and_then(|signature| signature.get_output_type(Some(&input_type)));
+                if let Some(output) = output {
+                    return self.import_runtime_type(&output);
                 }
-                let outputs = outputs
-                    .iter()
-                    .map(|output| self.import_runtime_type(output))
-                    .collect();
-                return self.create_oneof(outputs);
+                if input != NOTHING_TYPE && input != NONE_TYPE {
+                    self.error(
+                        format!(
+                            "Command does not support {} input",
+                            self.type_to_string(input)
+                        ),
+                        node_id,
+                    );
+                }
+                return ANY_TYPE;
             };
             let decl_info = call_resolution.get_custom_decl_info(self.compiler);
 
@@ -1515,11 +2089,25 @@ impl<'a> Typechecker<'a> {
                 self.typecheck_arg(resolved_arg, &type_substs);
             }
 
-            // TODO base this on pipeline input type
-            let out_types = self.decl_types[decl_id.get()]
-                .clone()
+            let pairs = self.decl_types[decl_id.get()].clone();
+            let selected: Vec<_> = pairs
                 .iter()
-                .map(|io| self.subst(io.out_type, &type_substs))
+                .filter(|io| self.is_subtype(input, io.in_type))
+                .map(|io| io.out_type)
+                .collect();
+            if selected.is_empty() {
+                self.error(
+                    format!(
+                        "Command does not support {} input",
+                        self.type_to_string(input)
+                    ),
+                    node_id,
+                );
+                return ERROR_TYPE;
+            }
+            let out_types = selected
+                .into_iter()
+                .map(|out| self.subst(out, &type_substs))
                 .collect();
             self.create_oneof(out_types)
         } else {
@@ -1615,7 +2203,11 @@ impl<'a> Typechecker<'a> {
 
                 if is_record {
                     self.record_types.push(fields);
-                    self.push_type(Type::Record(RecordTypeId::new(self.record_types.len() - 1)))
+                    let id = RecordTypeId::new(self.record_types.len() - 1);
+                    if field_nodes.nodes.is_empty() {
+                        self.open_records.insert(id);
+                    }
+                    self.push_type(Type::Record(id))
                 } else {
                     self.table_types.push(fields);
                     self.push_type(Type::Table(TableTypeId::new(self.table_types.len() - 1)))
@@ -1647,7 +2239,13 @@ impl<'a> Typechecker<'a> {
         // taken from parse_shape_name() in Nushell:
         match name {
             b"any" => ANY_TYPE,
-            // b"binary" => SyntaxShape::Binary,
+            b"binary" => BINARY_TYPE,
+            b"duration" => DURATION_TYPE,
+            b"filesize" => FILESIZE_TYPE,
+            b"datetime" => DATETIME_TYPE,
+            b"glob" => GLOB_TYPE,
+            b"path" | b"directory" => STRING_TYPE,
+            b"cell-path" => CELLPATH_TYPE,
             // b"block" => // not possible to pass blocks
             b"list" => {
                 if let Some(args_id) = args_id {
@@ -1729,7 +2327,10 @@ impl<'a> Typechecker<'a> {
                 //     // type with completion
                 // } else {
                 if let Some(type_decl) = self.compiler.type_resolution.get(&name_id) {
-                    self.push_type(Type::Ref(*type_decl))
+                    match self.compiler.type_decls[type_decl.get()] {
+                        TypeDecl::Param(_) => self.push_type(Type::Ref(*type_decl)),
+                        TypeDecl::Alias(ty) => self.typecheck_type(ty),
+                    }
                 } else {
                     UNKNOWN_TYPE
                 }
@@ -1757,6 +2358,10 @@ impl<'a> Typechecker<'a> {
             Type::String => STRING_TYPE,
             Type::Closure => CLOSURE_TYPE,
             Type::CellPath => CELLPATH_TYPE,
+            Type::Duration => DURATION_TYPE,
+            Type::Filesize => FILESIZE_TYPE,
+            Type::Datetime => DATETIME_TYPE,
+            Type::Glob => GLOB_TYPE,
             Type::List(ANY_TYPE) => LIST_ANY_TYPE,
             _ => {
                 self.types.push(ty);
@@ -1785,6 +2390,10 @@ impl<'a> Typechecker<'a> {
             | Type::Bool
             | Type::String
             | Type::Binary
+            | Type::Duration
+            | Type::Filesize
+            | Type::Datetime
+            | Type::Glob
             | Type::CellPath
             | Type::Var(_) => ty_id,
             Type::Closure => todo!(),
@@ -1897,6 +2506,23 @@ impl<'a> Typechecker<'a> {
             | (Type::List(inner_sub), Type::List(inner_supe)) => {
                 self.constrain_subtype(inner_sub, inner_supe)
             }
+            (Type::List(inner), Type::Table(table)) => match self.types[inner.get()] {
+                Type::Any | Type::Unknown | Type::Bottom => true,
+                Type::Record(record) => {
+                    let fields = self.record_types[record.get()].clone();
+                    let columns = self.table_types[table.get()].clone();
+                    columns.iter().all(|&(name, expected)| {
+                        fields
+                            .iter()
+                            .find(|&&(field, _)| {
+                                self.compiler.get_span_contents(field)
+                                    == self.compiler.get_span_contents(name)
+                            })
+                            .is_some_and(|&(_, actual)| self.constrain_subtype(actual, expected))
+                    })
+                }
+                _ => false,
+            },
             (Type::Table(sub_table_id), Type::Table(supe_table_id)) => {
                 let sub_columns = self.table_types[sub_table_id.get()].clone();
                 let supe_columns = self.table_types[supe_table_id.get()].clone();
@@ -2038,6 +2664,24 @@ impl<'a> Typechecker<'a> {
             | (Type::List(inner_sub), Type::List(inner_supe)) => {
                 self.is_subtype(inner_sub, inner_supe)
             }
+            (Type::List(inner), Type::Table(table)) => match self.types[inner.get()] {
+                Type::Any | Type::Unknown | Type::Bottom => true,
+                Type::Record(record) => {
+                    let fields = &self.record_types[record.get()];
+                    self.table_types[table.get()]
+                        .iter()
+                        .all(|&(name, expected)| {
+                            fields
+                                .iter()
+                                .find(|&&(field, _)| {
+                                    self.compiler.get_span_contents(field)
+                                        == self.compiler.get_span_contents(name)
+                                })
+                                .is_some_and(|&(_, actual)| self.is_subtype(actual, expected))
+                        })
+                }
+                _ => false,
+            },
             (Type::Table(sub_table_id), Type::Table(supe_table_id)) => {
                 let sub_columns = &self.table_types[sub_table_id.get()];
                 let supe_columns = &self.table_types[supe_table_id.get()];
@@ -2140,6 +2784,10 @@ impl<'a> Typechecker<'a> {
             | Type::Bool
             | Type::String
             | Type::Binary
+            | Type::Duration
+            | Type::Filesize
+            | Type::Datetime
+            | Type::Glob
             | Type::CellPath
             | Type::Ref(_) => ty_id,
             Type::Closure => ty_id,
@@ -2252,6 +2900,10 @@ impl<'a> Typechecker<'a> {
             Type::Float => "float".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Binary => "binary".to_string(),
+            Type::Duration => "duration".to_string(),
+            Type::Filesize => "filesize".to_string(),
+            Type::Datetime => "datetime".to_string(),
+            Type::Glob => "glob".to_string(),
             Type::String => "string".to_string(),
             Type::Closure => "closure".to_string(),
             Type::CellPath => "cell-path".to_string(),
@@ -2332,6 +2984,7 @@ impl<'a> Typechecker<'a> {
                 TypeDecl::Param(name_node) => {
                     String::from_utf8_lossy(self.compiler.get_span_contents(name_node)).to_string()
                 }
+                TypeDecl::Alias(ty) => self.type_to_string(self.type_id_of(ty)),
             },
             Type::Var(type_var_id) => {
                 let var = &self.type_vars[type_var_id.get()];

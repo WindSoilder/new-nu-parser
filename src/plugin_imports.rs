@@ -320,7 +320,24 @@ fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
         AstNode::Extern { params, .. } => vec![params],
         // Alias templates must not perform an import merely by being declared.
         AstNode::Alias { .. } => vec![],
-        AstNode::Let { initializer, .. } => vec![initializer],
+        AstNode::TypeAlias { ty, .. } => vec![ty],
+        AstNode::Module { block, .. } => vec![block],
+        AstNode::Use { module, members } => {
+            [Some(module), members].into_iter().flatten().collect()
+        }
+        AstNode::Export { inner } => vec![inner],
+        AstNode::Hide { names } => vec![names],
+        AstNode::Where { call } => vec![call],
+        AstNode::Run { call } => vec![call],
+        AstNode::Source { call } => vec![call],
+        AstNode::SourceEnv { call } => vec![call],
+        AstNode::ExportEnv { block } => vec![block],
+        AstNode::OverlayNew { .. } => vec![],
+        AstNode::OverlayUse { module, members } => {
+            [Some(module), members].into_iter().flatten().collect()
+        }
+        AstNode::OverlayHide { .. } => vec![],
+        AstNode::Let { initializer, .. } | AstNode::Const { initializer, .. } => vec![initializer],
         AstNode::While { condition, block } => vec![condition, block],
         AstNode::For { range, block, .. } => vec![range, block],
         AstNode::Loop { block } => vec![block],
@@ -351,8 +368,14 @@ fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
                         .iter()
                         .flat_map(|&(pattern, body)| [pattern, body]),
                 )
+                .chain(match_.guards.iter().flatten().copied())
                 .collect()
         }
+        AstNode::RestPattern(variable) => variable.into_iter().collect(),
+        AstNode::Not(operand) => vec![operand],
+        AstNode::RangeBounds {
+            start, next, end, ..
+        } => [start, next, end].into_iter().flatten().collect(),
         AstNode::Pipeline(id) => compiler.pipelines[id.get()].nodes.clone(),
         AstNode::List(id) => compiler.lists[id.get()].items.clone(),
         AstNode::Record(id) => compiler.records[id.get()]

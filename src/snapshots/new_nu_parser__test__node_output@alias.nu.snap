@@ -27,14 +27,11 @@ input_file: tests/alias.nu
 ==== IR ====
 register_count: 2
 file_count: 0
-0: LoadLiteral { dst: RegId(0), lit: Empty }
-1: Drain { src: RegId(0) }
-2: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 3 }) }
-3: Collect { src_dst: RegId(1) }
-4: GlobFrom { src_dst: RegId(1), no_expand: false }
-5: PushPositional { src: RegId(1) }
-6: RedirectOut { mode: Caller }
-7: RedirectErr { mode: Caller }
-8: LoadLiteral { dst: RegId(0), lit: Empty }
-9: Call { command: "run-external", src_dst: RegId(0) }
-10: Return { src: RegId(0) }
+0: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 3 }) }
+1: GlobFrom { src_dst: RegId(1), no_expand: false }
+2: PushPositional { src: RegId(1) }
+3: RedirectOut { mode: Caller }
+4: RedirectErr { mode: Caller }
+5: LoadLiteral { dst: RegId(0), lit: Empty }
+6: Call { command: "run-external", src_dst: RegId(0) }
+7: Return { src: RegId(0) }

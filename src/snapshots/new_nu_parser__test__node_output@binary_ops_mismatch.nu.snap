@@ -1,6 +1,6 @@
 ---
 source: src/test.rs
-assertion_line: 112
+assertion_line: 122
 expression: evaluate_example(path)
 input_file: tests/binary_ops_mismatch.nu
 ---
@@ -26,9 +26,9 @@ input_file: tests/binary_ops_mismatch.nu
 0: Frame Scope, node_id: NodeId(16) (empty)
 ==== TYPES ====
 0: string
-1: forbidden
+1: error
 2: float
-3: string
+3: error
 4: string
 5: error
 6: float
@@ -43,7 +43,7 @@ input_file: tests/binary_ops_mismatch.nu
 15: bool
 16: bool
 ==== TYPE ERRORS ====
-Error (NodeId 2): Expected string, got float
+Error (NodeId 1): type mismatch: unsupported addition between string and float
 Error (NodeId 4): Expected list<bottom> <: '0 <: list<top>, got string
 Error (NodeId 6): Expected list<bottom> <: '0 <: list<top>, got float
 Error (NodeId 5): type mismatch: unsupported append between string and float

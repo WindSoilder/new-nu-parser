@@ -1,5 +1,5 @@
 //! Constant attributes use native IR calls and values, never expressions.
-use super::{RuntimeBindings, definitions::constant};
+use super::RuntimeBindings;
 use crate::{
     compiler::Compiler,
     errors::SourceError,
@@ -16,97 +16,118 @@ type Metadata = (Vec<(String, Value)>, Vec<CustomExample>);
 pub(super) fn evaluate(
     compiler: &Compiler,
     bindings: &RuntimeBindings,
-    working_set: &StateWorkingSet<'_>,
+    working_set: &mut StateWorkingSet<'_>,
     attributes: AttributeId,
     signature: &mut Signature,
 ) -> Result<Metadata, SourceError> {
     let mut values = vec![];
     let mut examples = vec![];
     for &node in &compiler.attributes[attributes.get()].nodes {
-        let parts = &compiler.get_call(node).parts;
-        let words = parts
-            .iter()
-            .take_while(|p| matches!(compiler.get_node(**p), AstNode::Name))
-            .count();
-        let (name, head, id) = (1..=words)
-            .rev()
-            .find_map(|head| {
-                let name = parts[..head]
-                    .iter()
-                    .map(|p| compiler.node_as_str(*p))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                compiler
-                    .find_builtin(format!("attr {name}").as_bytes())
-                    .and_then(|id| bindings.builtins.get(&id))
-                    .copied()
-                    .map(|id| (name, head, id))
-            })
+        let name = compiler
+            .attribute_names
+            .get(&node)
+            .cloned()
             .ok_or_else(|| source_error(node, "Unknown command attribute"))?;
-        let command = working_set.get_decl(id);
-        if !command.is_const() {
+        let resolution = compiler
+            .call_resolution
+            .get(&node)
+            .ok_or_else(|| source_error(node, "Attribute command was not resolved"))?;
+        let crate::resolver::Decl::Builtin(builtin) = resolution.decl_id else {
+            return Err(source_error(
+                node,
+                "Command attributes must support constant evaluation",
+            ));
+        };
+        if resolution.external {
+            return Err(source_error(node, "External commands cannot be attributes"));
+        }
+        let id =
+            bindings.builtins.get(&builtin).copied().ok_or_else(|| {
+                source_error(node, "Attribute command has no runtime registration")
+            })?;
+        if !working_set.get_decl(id).is_const() {
             return Err(source_error(
                 node,
                 "Command attributes must support constant evaluation",
             ));
         }
-        let attr_signature = command.signature();
+        let mut arguments = Vec::new();
+        for argument in &resolution.ordered {
+            use crate::resolver::OrderedArg;
+            use nu_protocol::engine::Argument;
+            let span = |node| bindings.span(compiler.get_span(node));
+            match argument {
+                OrderedArg::Positional { value, .. } => {
+                    let value = match *compiler.get_node(*value) {
+                        AstNode::Closure { block, .. } if name == "example" => {
+                            let text = compiler.node_as_str(block).trim();
+                            let text = text
+                                .strip_prefix('{')
+                                .and_then(|s| s.strip_suffix('}'))
+                                .unwrap_or(text)
+                                .trim();
+                            Value::string(text, span(*value))
+                        }
+                        _ => super::constants::evaluate(compiler, bindings, working_set, *value)?,
+                    };
+                    arguments.push(Argument::Positional {
+                        span: value.span(),
+                        val: value,
+                    });
+                }
+                OrderedArg::Spread { value, .. } => arguments.push(Argument::Spread {
+                    span: span(*value),
+                    vals: super::constants::evaluate(compiler, bindings, working_set, *value)?,
+                }),
+                OrderedArg::Named {
+                    source,
+                    name,
+                    short,
+                    value,
+                    attached,
+                    ..
+                } => {
+                    let short = short.map(|c| c.to_string()).unwrap_or_default();
+                    let (data, name, short) =
+                        nu_protocol::engine::named_flags::data_from_name_and_short(name, &short);
+                    arguments.push(if let Some(value) = value {
+                        Argument::Named {
+                            data,
+                            name,
+                            short,
+                            span: span(*source),
+                            val: super::constants::evaluate(
+                                compiler,
+                                bindings,
+                                working_set,
+                                *value,
+                            )?,
+                            attached: *attached,
+                        }
+                    } else {
+                        Argument::Flag {
+                            data,
+                            name,
+                            short,
+                            span: span(*source),
+                        }
+                    });
+                }
+            }
+        }
+        let arguments = nu_protocol::engine::named_flags::normalize_engine_arguments(
+            &working_set.get_decl(id).signature(),
+            arguments,
+        )
+        .map_err(|e| source_error(node, e.to_string()))?;
         let mut stack = Stack::new();
         let mut call = Call::build(id, bindings.span(compiler.get_span(node)));
-        let mut i = head;
-        while let Some(&arg) = parts.get(i) {
-            let span = bindings.span(compiler.get_span(arg));
-            let flag = match *compiler.get_node(arg) {
-                AstNode::FlagLong(name) => attr_signature.get_long_flag(compiler.node_as_str(name)),
-                AstNode::FlagShort(name) => compiler
-                    .node_as_str(name)
-                    .chars()
-                    .next()
-                    .and_then(|c| attr_signature.get_short_flag(c)),
-                _ => None,
-            };
-            if let Some(flag) = flag {
-                if flag.arg.is_some() {
-                    i += 1;
-                    let value = parts
-                        .get(i)
-                        .ok_or_else(|| source_error(arg, "Attribute flag requires a value"))?;
-                    call.add_named(
-                        &mut stack,
-                        &flag.long,
-                        "",
-                        span,
-                        constant(compiler, bindings, *value)?,
-                    );
-                } else {
-                    call.add_flag(&mut stack, &flag.long, "", span);
-                }
-            } else {
-                if matches!(
-                    compiler.get_node(arg),
-                    AstNode::FlagLong(_) | AstNode::FlagShort(_) | AstNode::FlagShortGroup(_)
-                ) {
-                    return Err(source_error(arg, "Unknown attribute flag"));
-                }
-                let value = match *compiler.get_node(arg) {
-                    AstNode::Closure { block, .. } if name == "example" => {
-                        let source = compiler
-                            .node_as_str(block)
-                            .trim()
-                            .strip_prefix('{')
-                            .and_then(|s| s.strip_suffix('}'))
-                            .unwrap_or(compiler.node_as_str(block))
-                            .trim();
-                        Value::string(source, span)
-                    }
-                    _ => constant(compiler, bindings, arg)?,
-                };
-                call.add_positional(&mut stack, span, value);
-            }
-            i += 1;
+        for argument in arguments {
+            call.add_argument(&mut stack, argument);
         }
         let call = call.finish();
-        let value = command
+        let value = working_set
+            .get_decl(id)
             .run_const(working_set, &mut stack, &call, PipelineData::empty())
             .and_then(|data| data.into_value(call.head))
             .map_err(|e| source_error(node, e.to_string()))?;
@@ -144,7 +165,7 @@ pub(super) fn evaluate(
 }
 
 pub(super) fn example_snippets(compiler: &Compiler) -> std::collections::HashSet<NodeId> {
-    compiler
+    let roots: Vec<_> = compiler
         .attributes
         .iter()
         .flat_map(|attrs| &attrs.nodes)
@@ -161,5 +182,13 @@ pub(super) fn example_snippets(compiler: &Compiler) -> std::collections::HashSet
                 .copied()
                 .filter(|node| matches!(compiler.get_node(*node), AstNode::Closure { .. }))
         })
-        .collect()
+        .collect();
+    let mut nodes = std::collections::HashSet::new();
+    let mut pending = roots;
+    while let Some(node) = pending.pop() {
+        if nodes.insert(node) {
+            pending.extend(crate::modules::children(compiler, node));
+        }
+    }
+    nodes
 }

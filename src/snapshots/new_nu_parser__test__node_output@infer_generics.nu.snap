@@ -76,13 +76,10 @@ input_file: tests/infer_generics.nu
 ==== IR ====
 register_count: 2
 file_count: 0
-0: LoadLiteral { dst: RegId(0), lit: Empty }
-1: Drain { src: RegId(0) }
-2: LoadLiteral { dst: RegId(1), lit: Int(1) }
-3: Collect { src_dst: RegId(1) }
-4: PushPositional { src: RegId(1) }
-5: RedirectOut { mode: Caller }
-6: RedirectErr { mode: Caller }
-7: LoadLiteral { dst: RegId(0), lit: Empty }
-8: Call { command: "f", src_dst: RegId(0) }
-9: Return { src: RegId(0) }
+0: LoadLiteral { dst: RegId(1), lit: Int(1) }
+1: PushPositional { src: RegId(1) }
+2: RedirectOut { mode: Caller }
+3: RedirectErr { mode: Caller }
+4: LoadLiteral { dst: RegId(0), lit: Empty }
+5: Call { command: "f", src_dst: RegId(0) }
+6: Return { src: RegId(0) }

@@ -1,6 +1,5 @@
 ---
 source: src/test.rs
-assertion_line: 112
 expression: evaluate_example(path)
 input_file: tests/while.nu
 ---
@@ -44,24 +43,15 @@ input_file: tests/while.nu
 register_count: 4
 file_count: 0
 0: LoadLiteral { dst: RegId(0), lit: Int(0) }
-1: Collect { src_dst: RegId(0) }
-2: StoreVariable { var_id: VarId(5), src: RegId(0) }
-3: LoadLiteral { dst: RegId(0), lit: Empty }
-4: Drain { src: RegId(0) }
-5: LoadLiteral { dst: RegId(0), lit: Empty }
-6: LoadLiteral { dst: RegId(1), lit: Int(1) }
-7: Collect { src_dst: RegId(1) }
-8: LoadLiteral { dst: RegId(2), lit: Int(2) }
-9: Collect { src_dst: RegId(2) }
-10: BinaryOp { lhs_dst: RegId(1), op: Comparison(LessThan), rhs: RegId(2) }
-11: Collect { src_dst: RegId(1) }
-12: BranchIf { cond: RegId(1), index: 14 }
-13: Jump { index: 20 }
-14: LoadLiteral { dst: RegId(3), lit: Int(1) }
-15: Collect { src_dst: RegId(3) }
-16: UpdateVarBinaryOp { update: VarBinaryOp { var_id: VarId(5), var_span: Span[26..28], path: [], op: Spanned { item: Math(Add), span: Span[29..31] } }, rhs: RegId(3) }
-17: LoadLiteral { dst: RegId(0), lit: Empty }
-18: Drain { src: RegId(0) }
-19: Jump { index: 6 }
-20: LoadLiteral { dst: RegId(0), lit: Empty }
-21: Return { src: RegId(0) }
+1: StoreVariable { var_id: VarId(5), src: RegId(0) }
+2: LoadLiteral { dst: RegId(0), lit: Empty }
+3: LoadLiteral { dst: RegId(1), lit: Int(1) }
+4: LoadLiteral { dst: RegId(2), lit: Int(2) }
+5: BinaryOp { lhs_dst: RegId(1), op: Comparison(LessThan), rhs: RegId(2) }
+6: BranchIf { cond: RegId(1), index: 8 }
+7: Jump { index: 11 }
+8: LoadLiteral { dst: RegId(3), lit: Int(1) }
+9: UpdateVarBinaryOp { update: VarBinaryOp { var_id: VarId(5), var_span: Span[26..28], path: [], op: Spanned { item: Math(Add), span: Span[29..31] } }, rhs: RegId(3) }
+10: Jump { index: 3 }
+11: LoadLiteral { dst: RegId(0), lit: Empty }
+12: Return { src: RegId(0) }

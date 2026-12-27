@@ -4,8 +4,26 @@
 //! `ir_block`, with empty AST pipelines. No Nushell `Expression` is constructed.
 
 mod attributes;
+mod constants;
+pub(crate) fn constant_path(
+    c: &Compiler,
+    b: &RuntimeBindings,
+    ws: &mut StateWorkingSet<'_>,
+    bindings: &crate::resolver::NameBindings,
+    node: NodeId,
+    cache: &mut HashMap<VarId, nu_protocol::Value>,
+) -> Result<nu_protocol::Value, SourceError> {
+    constants::evaluate_prepared(c, b, ws, bindings, node, cache)
+}
 mod definitions;
 mod external;
+mod materialized_results;
+mod modules;
+mod registers;
+
+pub(crate) fn is_unsupported_alias(command: &dyn nu_protocol::engine::Command) -> bool {
+    modules::is_unsupported_alias(command)
+}
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -33,9 +51,15 @@ pub struct RuntimeBindings {
     pub variables: HashMap<VarId, VarId>,
     pub variable_definitions: HashMap<VarId, NodeId>,
     pub declarations: HashMap<DeclId, DeclId>,
+    /// Runtime IDs of local definitions proven to return metadata-free values.
+    /// Only no-input binary RHS lowering consumes this conservative proof.
+    pub materialized_declarations: std::collections::HashSet<DeclId>,
     pub builtins: HashMap<BuiltinId, DeclId>,
     pub blocks: HashMap<NodeId, BlockId>,
     pub scopes: HashMap<NodeId, Arc<nu_protocol::engine::ScopeBindings>>,
+    pub constants: HashMap<VarId, nu_protocol::Value>,
+    pub constant_expressions: HashMap<NodeId, nu_protocol::Value>,
+    pub modules: HashMap<NodeId, nu_protocol::ModuleId>,
     pub sources: Vec<SourceMapping>,
 }
 
@@ -43,6 +67,7 @@ pub struct RuntimeBindings {
 pub struct SourceMapping {
     pub local: SourceSpan,
     pub runtime: Span,
+    pub file: nu_protocol::FileId,
 }
 
 impl RuntimeBindings {
@@ -103,7 +128,11 @@ impl RuntimeBindings {
                 && let Some(definition) = definition
                 && let Some(variable) = working_set.get_variable_mut(runtime)
             {
-                let name = compiler.get_span_contents(definition);
+                let name = compiler
+                    .synthetic_variable_names
+                    .get(&definition)
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| compiler.get_span_contents(definition));
                 variable.name = Some(if name.starts_with(b"$") {
                     name.to_vec()
                 } else {
@@ -130,6 +159,7 @@ impl RuntimeBindings {
             bindings.sources.push(SourceMapping {
                 local: SourceSpan::new(*start, *end),
                 runtime: working_set.get_span_for_file(file),
+                file,
             });
         }
         Ok(bindings)
@@ -185,8 +215,11 @@ pub fn compile_with_bindings(
     let mut bindings = RuntimeBindings::register_sources(compiler, working_set)?;
     bindings.register_variables(compiler, working_set);
     bindings.builtins.clone_from(&compiler.runtime_commands);
-    definitions::register(compiler, &mut bindings, working_set)?;
-    let mut generator = IrGenerator::with_bindings(compiler, &bindings);
+    constants::register(compiler, &mut bindings, working_set)?;
+    let input_dependencies = IrGenerator::input_dependencies(compiler);
+    definitions::register(compiler, &mut bindings, working_set, &input_dependencies)?;
+    let mut generator =
+        IrGenerator::with_input_dependencies(compiler, Some(&bindings), input_dependencies);
     generator.generate_root(root);
     let ir = generator.finish()?;
     let span = compiler
@@ -197,7 +230,7 @@ pub fn compile_with_bindings(
     let mut block = Block::new();
     block.ir_block = Some(ir);
     block.span = span;
-    block.scope_bindings = definitions::scope_bindings(compiler, &bindings, root);
+    block.scope_bindings = bindings.scopes.get(&root).cloned();
     Ok((working_set.add_block(Arc::new(block)), bindings))
 }
 
@@ -220,6 +253,10 @@ pub fn runtime_type(compiler: &Compiler, types: &Types, ty: TypeId) -> nu_protoc
             Some(Type::Bool) => RuntimeType::Bool,
             Some(Type::String) => RuntimeType::String,
             Some(Type::Binary) => RuntimeType::Binary,
+            Some(Type::Duration) => RuntimeType::Duration,
+            Some(Type::Filesize) => RuntimeType::Filesize,
+            Some(Type::Datetime) => RuntimeType::Date,
+            Some(Type::Glob) => RuntimeType::Glob,
             Some(Type::CellPath) => RuntimeType::CellPath,
             Some(Type::Closure) => RuntimeType::Closure,
             Some(Type::Range(_)) => RuntimeType::Range,
@@ -316,6 +353,7 @@ pub fn evaluate_block(
 /// A standard shell context using the exact upstream runtime command implementations.
 pub fn default_context() -> EngineState {
     let mut engine = nu_command::add_shell_command_context(nu_cmd_lang::create_default_context());
+    engine = nu_cmd_extra::add_extra_command_context(engine);
     #[cfg(feature = "plugin")]
     {
         engine = nu_cmd_plugin::add_plugin_command_context(engine);

@@ -21,6 +21,14 @@ use std::time::Instant;
 pub enum SubmissionOutcome {
     Empty,
     Executed,
+    /// The submitted command requested that the interactive shell exit.
+    ///
+    /// Embedders can observe the requested process exit code without this
+    /// library terminating their process. The terminal REPL handles this
+    /// outcome by ending its loop.
+    Exit {
+        code: i32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +138,22 @@ impl ReplHost {
                 message: format!("{:?}", compiler.errors),
             });
         }
+        let cwd = self
+            .engine
+            .cwd(Some(&self.stack))
+            .map_err(|error| ReplError {
+                stage: "import",
+                message: error.to_string(),
+            })?
+            .into_std_path_buf();
+        let directories = crate::modules::library_directories(&self.engine, &self.stack);
+        compiler = crate::modules::prepare_with_engine(compiler, &directories, &cwd, &self.engine);
+        if !compiler.errors.is_empty() {
+            return Err(ReplError {
+                stage: "import",
+                message: format!("{:?}", compiler.errors),
+            });
+        }
         let mut working_set = StateWorkingSet::new(&self.engine);
         #[cfg(feature = "plugin")]
         crate::plugin_imports::prepare_with_stack(&mut compiler, &mut working_set, &self.stack)
@@ -205,6 +229,10 @@ impl ReplHost {
         }
         let result = match execution {
             Ok(result) => result,
+            Err(nu_protocol::ShellError::Exit { code, .. }) => {
+                self.set_repl_status(started.elapsed(), code);
+                return Ok(SubmissionOutcome::Exit { code });
+            }
             Err(error) => {
                 self.set_repl_status(started.elapsed(), 1);
                 return Err(ReplError {
@@ -391,8 +419,10 @@ mod terminal {
         loop {
             match editor.read_line(&prompt) {
                 Ok(Signal::Success(line)) => {
-                    if let Err(error) = host.submit(&line) {
-                        eprintln!("{error}");
+                    match host.submit(&line) {
+                        Ok(SubmissionOutcome::Exit { .. }) => break,
+                        Ok(_) => {}
+                        Err(error) => eprintln!("{error}"),
                     }
                     *shared.lock().expect("completion session lock") =
                         host.completion_session().clone();

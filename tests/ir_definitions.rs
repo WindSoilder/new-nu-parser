@@ -55,6 +55,216 @@ fn value(source: &str) -> Value {
     run(source, &mut runtime::default_context()).unwrap_or_else(|e| panic!("{source}: {e}"))
 }
 
+fn registered_command_ir(source: &str, name: &str) -> nu_protocol::ir::IrBlock {
+    let engine = runtime::default_context();
+    let compiler = compile(source, &engine);
+    let mut ws = nu_protocol::engine::StateWorkingSet::new(&engine);
+    runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).unwrap();
+    let command = ws.get_decl(ws.find_decl(name.as_bytes()).expect("registered command"));
+    ws.get_block(command.block_id().unwrap())
+        .ir_block
+        .as_ref()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn self_assignment_moves_only_one_transparent_read() {
+    use nu_protocol::ir::Instruction;
+    for source in [
+        "def target [] { mut xs = []; for i in 1..3 { $xs = $xs ++ [$i] }; $xs }",
+        "def target [] { mut xs = [1]; $xs = [0] ++ $xs; $xs }",
+        "def target [] { mut n = 1; $n = $n + 2; $n }",
+    ] {
+        let ir = registered_command_ir(source, "target");
+        assert!(
+            ir.instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::TakeVariable { .. })),
+            "{source}"
+        );
+        new_nu_parser::ir_generator::builder::validate(&ir).unwrap();
+    }
+    for source in [
+        "def target [] { mut xs = [1]; $xs = $xs ++ $xs; $xs }",
+        "def target [] { mut xs = [1]; $xs = $xs ++ (echo $xs); $xs }",
+        "def target [] { mut xs = [1]; alias read = echo $xs; $xs = $xs ++ (read); $xs }",
+        "def target [] { mut xs = [1]; $xs = $xs ++ (if true { $xs } else { [] }); $xs }",
+        "def target [] { mut xs: list<any> = [1]; $xs = [$xs {|| 3}]; $xs }",
+        "def target [] { mut xs: list<any> = [[1]]; $xs.0 = $xs ++ [2]; $xs }",
+    ] {
+        let ir = registered_command_ir(source, "target");
+        assert!(
+            !ir.instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::TakeVariable { .. })),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn pure_callees_reuse_registers_and_keep_simultaneous_values() {
+    let source = "def target [x: int] { ($x + 1) + ($x + 2) + ($x + 3) + ($x + 4) + ($x + 5) + ($x + 6) + ($x + 7) + ($x + 8) }; target 10";
+    let ir = registered_command_ir(source, "target");
+    assert_eq!(ir.register_count, 3);
+    new_nu_parser::ir_generator::builder::validate(&ir).unwrap();
+    assert_eq!(value(source), Value::test_int(116));
+    assert_eq!(
+        value("def f [x: int y: int] { ($x + $y) * (($x - $y) + ($x * $y)) }; f 9 4"),
+        Value::test_int(533)
+    );
+}
+
+#[test]
+fn single_use_parameters_move_without_changing_ir_metadata() {
+    use nu_protocol::ir::Instruction;
+    for source in [
+        "def target [x: int] { $x * 2 }",
+        "def target [x: int = 4] { $x + 1 }",
+        "def target [--count: int = 4] { $count + 1 }",
+        "def target [...rest: int] { $rest | length }",
+        "def target [x: list] { $x ++ [1] }",
+    ] {
+        let ir = registered_command_ir(source, "target");
+        assert!(
+            ir.instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::TakeVariable { .. })),
+            "{source}"
+        );
+        new_nu_parser::ir_generator::builder::validate(&ir).unwrap();
+        assert_eq!(ir.instructions.len(), ir.spans.len());
+        assert_eq!(ir.instructions.len(), ir.comments.len());
+    }
+
+    let engine = runtime::default_context();
+    let compiler = compile("[1 2] | each {|x| $x + 1}", &engine);
+    let mut ws = nu_protocol::engine::StateWorkingSet::new(&engine);
+    runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).unwrap();
+    assert!((engine.num_blocks()..ws.num_blocks()).any(|index| {
+        let block = ws.get_block(nu_protocol::BlockId::new(index));
+        block.signature.name == "closure"
+            && block
+                .ir_block
+                .as_ref()
+                .unwrap()
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::TakeVariable { .. }))
+    }));
+}
+
+#[test]
+fn parameter_moves_exclude_repeated_deferred_and_origin_sensitive_reads() {
+    use nu_protocol::ir::Instruction;
+    for source in [
+        "def target [x: int] { [$x $x] }",
+        "def target [x: int] { for i in 1..2 { $x }; 0 }",
+        "def target [x: int] { let later = {|| $x}; [$x (do $later)] }",
+        "def target [x: int] { def inner [] { $x }; def through [] { inner }; [$x (through)] }",
+        "def target [x: int] { alias read = echo $x; [(read) (read)] }",
+        "def target [x: int] { alias read = echo $x; let later = {|| read}; [(read) (do $later)] }",
+        "def target [x: int] { metadata $x }",
+        "def target [x: int] { let copy = $x; scope variables }",
+    ] {
+        let ir = registered_command_ir(source, "target");
+        assert!(
+            !ir.instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::TakeVariable { .. })),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn parameter_moves_keep_top_level_values_and_shared_arguments() {
+    let engine = runtime::default_context();
+    let compiler = compile("let x = 3; $x", &engine);
+    let mut ws = nu_protocol::engine::StateWorkingSet::new(&engine);
+    let root = runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).unwrap();
+    assert!(
+        !ws.get_block(root)
+            .ir_block
+            .as_ref()
+            .unwrap()
+            .instructions
+            .iter()
+            .any(|instruction| matches!(
+                instruction,
+                nu_protocol::ir::Instruction::TakeVariable { .. }
+            ))
+    );
+    assert_eq!(
+        value("let x = [1 2]; def add [xs: list] { $xs ++ [3] }; [(add $x) $x]"),
+        Value::test_list(vec![
+            Value::test_list(vec![
+                Value::test_int(1),
+                Value::test_int(2),
+                Value::test_int(3)
+            ]),
+            Value::test_list(vec![Value::test_int(1), Value::test_int(2)]),
+        ])
+    );
+    assert_eq!(
+        value("let x = 3; def twice [x: int] { $x * 2 }; [(twice $x) $x]"),
+        Value::test_list(vec![Value::test_int(6), Value::test_int(3)])
+    );
+}
+
+#[test]
+fn sourced_code_keeps_parameters_available_after_a_direct_read() {
+    let dir = std::env::temp_dir().join(format!("new-nu-parameter-source-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("read.nu"), "$x").unwrap();
+    let file = dir.join("main.nu");
+    let source = "def target [x: int] { let copy = $x; source read.nu }; target 3";
+    let mut engine = runtime::default_context();
+    let mut compiler = Compiler::with_engine(&engine);
+    compiler.add_file(&file.to_string_lossy(), source.as_bytes());
+    let (tokens, error) = lex(source.as_bytes(), 0);
+    assert!(error.is_ok());
+    compiler = Parser::new(compiler, tokens).parse();
+    compiler = new_nu_parser::modules::prepare_with_engine(compiler, &[], &dir, &engine);
+    assert!(compiler.errors.is_empty(), "{:?}", compiler.errors);
+    let mut resolver = Resolver::new(&compiler);
+    resolver.resolve();
+    compiler.merge_name_bindings(resolver.to_name_bindings());
+    assert!(compiler.errors.is_empty(), "{:?}", compiler.errors);
+    let mut checker = Typechecker::new(&compiler);
+    checker.typecheck();
+    compiler.merge_types(checker.to_types());
+    assert!(compiler.errors.is_empty(), "{:?}", compiler.errors);
+    let mut ws = nu_protocol::engine::StateWorkingSet::new(&engine);
+    let root = runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).unwrap();
+    let target = ws
+        .get_decl(ws.find_decl(b"target").unwrap())
+        .block_id()
+        .unwrap();
+    assert!(
+        !ws.get_block(target)
+            .ir_block
+            .as_ref()
+            .unwrap()
+            .instructions
+            .iter()
+            .any(|instruction| matches!(
+                instruction,
+                nu_protocol::ir::Instruction::TakeVariable { .. }
+            ))
+    );
+    engine.merge_delta(ws.render()).unwrap();
+    let result =
+        runtime::evaluate_block(&engine, &mut Stack::new(), root, PipelineData::empty()).unwrap();
+    assert_eq!(
+        result.body.into_value(Span::unknown()).unwrap(),
+        Value::test_int(3)
+    );
+    nu_protocol::process::check_exit_status_future(result.exit).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn custom_commands_forward_recursion_and_return_boundaries() {
     assert_eq!(
@@ -316,6 +526,53 @@ fn signatures_attributes_completions_and_executable_envelopes() {
 }
 
 #[test]
+fn native_annotations_preserve_runtime_types_and_argument_shapes() {
+    use nu_protocol::{SyntaxShape as Shape, Type};
+    let mut engine = runtime::default_context();
+    let source = "type Location = path; def shapes [p: path d: directory g: glob cp: cell-path dt: datetime du: duration fs: filesize bytes: binary alias: Location paths: list<path>] { null }";
+    let compiler = compile(source, &engine);
+    let mut working_set = nu_protocol::engine::StateWorkingSet::new(&engine);
+    runtime::compile(&compiler, compiler.root.unwrap(), &mut working_set).unwrap();
+    engine.merge_delta(working_set.render()).unwrap();
+    let signature = engine
+        .get_decl(engine.find_decl(b"shapes", &[]).unwrap())
+        .signature();
+    let shapes = [
+        Shape::Filepath,
+        Shape::Directory,
+        Shape::GlobPattern,
+        Shape::CellPath,
+        Shape::DateTime,
+        Shape::Duration,
+        Shape::Filesize,
+        Shape::Binary,
+        Shape::Filepath,
+        Shape::List(Box::new(Shape::Filepath)),
+    ];
+    let types = [
+        Type::String,
+        Type::String,
+        Type::Glob,
+        Type::CellPath,
+        Type::Date,
+        Type::Duration,
+        Type::Filesize,
+        Type::Binary,
+        Type::String,
+        Type::List(Box::new(Type::String)),
+    ];
+    for ((param, shape), ty) in signature.required_positional.iter().zip(shapes).zip(types) {
+        assert_eq!(param.shape, shape, "{}", param.name);
+        assert_eq!(
+            engine.get_var(param.var_id.unwrap()).ty,
+            ty,
+            "{}",
+            param.name
+        );
+    }
+}
+
+#[test]
 fn nested_declarations_do_not_leak_into_engine_global_scope() {
     let engine = runtime::default_context();
     let compiler = compile(
@@ -409,6 +666,71 @@ fn alias_prefixes_contribute_input_and_transitive_capture_dependencies() {
     assert_eq!(
         value("let x = 4; alias a = echo {|y| $x + $y}; let f = { a }; let g = do $f; do $g 3"),
         Value::test_int(7)
+    );
+}
+
+#[test]
+fn capture_dependencies_propagate_through_recursive_commands_and_alias_arguments() {
+    assert_eq!(
+        value("def outer [x: int] { def inner [] { $x }; inner }; outer 9"),
+        Value::test_int(9)
+    );
+    assert_eq!(
+        value(
+            "let x = 17; def first [n: int]: nothing -> int { second $n }; def second [n: int]: nothing -> int { if $n == 0 { $x } else { first ($n - 1) } }; first 3"
+        ),
+        Value::test_int(17)
+    );
+    assert_eq!(
+        value(
+            "let x = 7; def read [] { $x }; alias a = echo (read); alias b = a; let f = {|| b}; do $f"
+        ),
+        Value::test_int(7)
+    );
+    assert_eq!(
+        value(
+            "let x = 4; alias a = echo {|y| $x + $y}; alias b = a; alias c = b; let f = {|| c}; let g = do $f; do $g 3"
+        ),
+        Value::test_int(7)
+    );
+}
+
+#[test]
+fn compilation_analysis_is_fresh_for_each_submission() {
+    let mut engine = runtime::default_context();
+    assert_eq!(
+        run("def first [] { 1 }; first", &mut engine).unwrap(),
+        Value::test_int(1)
+    );
+    assert_eq!(
+        run("def second [] { $in + $in }; 4 | second", &mut engine).unwrap(),
+        Value::test_int(8)
+    );
+    assert_eq!(
+        run("def third [] { first }; third", &mut engine).unwrap(),
+        Value::test_int(1)
+    );
+
+    let mut host = new_nu_parser::repl::ReplHost::new().unwrap();
+    host.submit("def first [] { 1 }").unwrap();
+    host.submit("def second [] { $in + $in }; $env.INPUT_RESULT = (4 | second)")
+        .unwrap();
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "INPUT_RESULT")
+            .unwrap()
+            .as_int()
+            .unwrap(),
+        8
+    );
+    host.submit("$env.INPUT_RESULT = (first)").unwrap();
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "INPUT_RESULT")
+            .unwrap()
+            .as_int()
+            .unwrap(),
+        1
     );
 }
 

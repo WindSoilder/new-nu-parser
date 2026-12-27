@@ -69,12 +69,7 @@ impl IrGenerator<'_> {
                 // including an empty branch whose result is that pipeline.
                 let condition_reg = self.next_register(condition)?;
                 self.lower_node(condition, None, condition_reg)?;
-                self.emit(
-                    condition,
-                    Instruction::Collect {
-                        src_dst: condition_reg,
-                    },
-                )?;
+                self.collect_value(condition, condition_reg)?;
                 let then_label = self.builder.label();
                 let end_label = self.builder.label();
                 self.branch(
@@ -168,12 +163,7 @@ impl IrGenerator<'_> {
         if let AstNode::While { condition, .. } = ast {
             let condition_reg = self.next_register(condition)?;
             self.lower_node(condition, None, condition_reg)?;
-            self.emit(
-                condition,
-                Instruction::Collect {
-                    src_dst: condition_reg,
-                },
-            )?;
+            self.collect_value(condition, condition_reg)?;
             let body_label = self.builder.label();
             self.branch(
                 condition,
@@ -207,7 +197,7 @@ impl IrGenerator<'_> {
             )?;
         }
         self.lower_node(block, None, output)?;
-        self.emit(block, Instruction::Drain { src: output })?;
+        self.drain_statement(block, output)?;
         self.branch(node, Instruction::Jump { index: 0 }, context.continue_label)
     }
 }

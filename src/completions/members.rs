@@ -188,6 +188,21 @@ pub(crate) fn literal_value(compiler: &Compiler, node: NodeId, depth: usize) -> 
             crate::ir_generator::literal::float(compiler.node_as_str(node)).ok()?,
             span,
         ),
+        AstNode::Duration | AstNode::Filesize => {
+            crate::ir_generator::literal::unit_value(compiler.node_as_str(node), span).ok()?
+        }
+        AstNode::Datetime => Value::date(
+            crate::ir_generator::literal::datetime(compiler.node_as_str(node)).ok()?,
+            span,
+        ),
+        AstNode::Binary => Value::binary(
+            crate::ir_generator::literal::binary(compiler.node_as_str(node)).ok()?,
+            span,
+        ),
+        AstNode::CellPath => Value::cell_path(
+            crate::ir_generator::literal::cell_path(compiler.node_as_str(node), span).ok()?,
+            span,
+        ),
         AstNode::String | AstNode::Name => Value::string(
             crate::ir_generator::literal::string(compiler.node_as_str(node)).ok()?,
             span,

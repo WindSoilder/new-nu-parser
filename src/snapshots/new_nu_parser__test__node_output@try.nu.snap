@@ -96,76 +96,65 @@ input_file: tests/try.nu
 ==== IR ====
 register_count: 10
 file_count: 0
-0: OnError { index: 11 }
+0: OnError { index: 9 }
 1: LoadLiteral { dst: RegId(0), lit: Int(1) }
-2: Collect { src_dst: RegId(0) }
-3: LoadLiteral { dst: RegId(1), lit: Int(0) }
-4: Collect { src_dst: RegId(1) }
-5: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(1) }
-6: RedirectOut { mode: Caller }
-7: RedirectErr { mode: Caller }
-8: DrainIfEnd { src: RegId(0) }
-9: PopErrorHandler
-10: Jump { index: 12 }
-11: LoadLiteral { dst: RegId(0), lit: Empty }
-12: Drain { src: RegId(0) }
-13: OnErrorInto { index: 22, dst: RegId(0) }
-14: LoadLiteral { dst: RegId(0), lit: Int(1) }
-15: Collect { src_dst: RegId(0) }
-16: LoadLiteral { dst: RegId(2), lit: Int(0) }
-17: Collect { src_dst: RegId(2) }
-18: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(2) }
-19: TryCollect { src_dst: RegId(0) }
-20: PopErrorHandler
-21: Jump { index: 28 }
-22: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 0, len: 2 }) }
-23: Collect { src_dst: RegId(3) }
-24: PushPositional { src: RegId(3) }
-25: RedirectOut { mode: Caller }
-26: RedirectErr { mode: Caller }
-27: Call { command: "print", src_dst: RegId(0) }
-28: Drain { src: RegId(0) }
-29: FinallyInto { index: 37, dst: RegId(0) }
-30: LoadLiteral { dst: RegId(0), lit: Int(1) }
-31: Collect { src_dst: RegId(0) }
-32: LoadLiteral { dst: RegId(4), lit: Int(0) }
-33: Collect { src_dst: RegId(4) }
-34: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(4) }
-35: TryCollect { src_dst: RegId(0) }
-36: BeginFinally
-37: Move { dst: RegId(5), src: RegId(0) }
-38: Clone { dst: RegId(0), src: RegId(5) }
-39: LoadLiteral { dst: RegId(6), lit: String(DataSlice { start: 2, len: 2 }) }
-40: Collect { src_dst: RegId(6) }
-41: PushPositional { src: RegId(6) }
-42: RedirectOut { mode: Caller }
-43: RedirectErr { mode: Caller }
-44: Call { command: "print", src_dst: RegId(0) }
-45: Move { dst: RegId(0), src: RegId(5) }
-46: EndFinally
-47: Drain { src: RegId(0) }
-48: FinallyInto { index: 62, dst: RegId(0) }
-49: OnErrorInto { index: 59, dst: RegId(0) }
-50: LoadLiteral { dst: RegId(0), lit: Int(1) }
-51: Collect { src_dst: RegId(0) }
-52: LoadLiteral { dst: RegId(7), lit: Int(0) }
-53: Collect { src_dst: RegId(7) }
-54: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(7) }
-55: TryCollect { src_dst: RegId(0) }
-56: PopErrorHandler
-57: BeginFinally
-58: Jump { index: 62 }
-59: LoadLiteral { dst: RegId(0), lit: Int(22) }
-60: TryCollect { src_dst: RegId(0) }
-61: BeginFinally
-62: Move { dst: RegId(8), src: RegId(0) }
-63: Clone { dst: RegId(0), src: RegId(8) }
-64: LoadLiteral { dst: RegId(9), lit: String(DataSlice { start: 4, len: 2 }) }
-65: Collect { src_dst: RegId(9) }
-66: PushPositional { src: RegId(9) }
-67: RedirectOut { mode: Caller }
-68: RedirectErr { mode: Caller }
-69: Call { command: "print", src_dst: RegId(0) }
-70: Move { dst: RegId(0), src: RegId(8) }
-71: EndFinally
-72: Return { src: RegId(0) }
+2: LoadLiteral { dst: RegId(1), lit: Int(0) }
+3: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(1) }
+4: RedirectOut { mode: Caller }
+5: RedirectErr { mode: Caller }
+6: DrainIfEnd { src: RegId(0) }
+7: PopErrorHandler
+8: Jump { index: 10 }
+9: LoadLiteral { dst: RegId(0), lit: Empty }
+10: Drain { src: RegId(0) }
+11: OnErrorInto { index: 18, dst: RegId(0) }
+12: LoadLiteral { dst: RegId(0), lit: Int(1) }
+13: LoadLiteral { dst: RegId(2), lit: Int(0) }
+14: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(2) }
+15: TryCollect { src_dst: RegId(0) }
+16: PopErrorHandler
+17: Jump { index: 23 }
+18: LoadLiteral { dst: RegId(3), lit: String(DataSlice { start: 0, len: 2 }) }
+19: PushPositional { src: RegId(3) }
+20: RedirectOut { mode: Caller }
+21: RedirectErr { mode: Caller }
+22: Call { command: "print", src_dst: RegId(0) }
+23: Drain { src: RegId(0) }
+24: FinallyInto { index: 30, dst: RegId(0) }
+25: LoadLiteral { dst: RegId(0), lit: Int(1) }
+26: LoadLiteral { dst: RegId(4), lit: Int(0) }
+27: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(4) }
+28: TryCollect { src_dst: RegId(0) }
+29: BeginFinally
+30: Move { dst: RegId(5), src: RegId(0) }
+31: Clone { dst: RegId(0), src: RegId(5) }
+32: LoadLiteral { dst: RegId(6), lit: String(DataSlice { start: 2, len: 2 }) }
+33: PushPositional { src: RegId(6) }
+34: RedirectOut { mode: Caller }
+35: RedirectErr { mode: Caller }
+36: Call { command: "print", src_dst: RegId(0) }
+37: Move { dst: RegId(0), src: RegId(5) }
+38: EndFinally
+39: Drain { src: RegId(0) }
+40: FinallyInto { index: 52, dst: RegId(0) }
+41: OnErrorInto { index: 49, dst: RegId(0) }
+42: LoadLiteral { dst: RegId(0), lit: Int(1) }
+43: LoadLiteral { dst: RegId(7), lit: Int(0) }
+44: BinaryOp { lhs_dst: RegId(0), op: Math(Divide), rhs: RegId(7) }
+45: TryCollect { src_dst: RegId(0) }
+46: PopErrorHandler
+47: BeginFinally
+48: Jump { index: 52 }
+49: LoadLiteral { dst: RegId(0), lit: Int(22) }
+50: TryCollect { src_dst: RegId(0) }
+51: BeginFinally
+52: Move { dst: RegId(8), src: RegId(0) }
+53: Clone { dst: RegId(0), src: RegId(8) }
+54: LoadLiteral { dst: RegId(9), lit: String(DataSlice { start: 4, len: 2 }) }
+55: PushPositional { src: RegId(9) }
+56: RedirectOut { mode: Caller }
+57: RedirectErr { mode: Caller }
+58: Call { command: "print", src_dst: RegId(0) }
+59: Move { dst: RegId(0), src: RegId(8) }
+60: EndFinally
+61: Return { src: RegId(0) }

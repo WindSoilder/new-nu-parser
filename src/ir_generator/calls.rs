@@ -12,6 +12,180 @@ use nu_protocol::{
 };
 
 impl IrGenerator<'_> {
+    pub(crate) fn lower_import(
+        &mut self,
+        node: NodeId,
+        input: Option<RegId>,
+        output: RegId,
+    ) -> Result<(), SourceError> {
+        let import = self
+            .compiler
+            .imports
+            .get(&node)
+            .ok_or_else(|| source_error(node, "Module import has no resolved bindings"))?;
+        let bindings = self
+            .bindings
+            .ok_or_else(|| source_error(node, "Module imports require runtime registration"))?;
+        let module_id = bindings
+            .modules
+            .get(&import.module)
+            .copied()
+            .ok_or_else(|| source_error(node, "Imported module has no runtime ID"))?;
+        let AstNode::Use { module, .. } = *self.compiler.get_node(node) else {
+            return Err(source_error(node, "Expected an import"));
+        };
+        let mut pattern = nu_protocol::ast::ImportPattern::new();
+        pattern.head.name = self
+            .compiler
+            .sources
+            .paths
+            .get(&node)
+            .and_then(|(_, value)| value.as_str().ok())
+            .map(str::as_bytes)
+            .map(Vec::from)
+            .unwrap_or(
+                crate::modules::text(self.compiler, module)
+                    .unwrap_or_default()
+                    .into_bytes(),
+            );
+        pattern.head.id = Some(module_id);
+        pattern.head.span = self.span(module);
+        pattern.constants = import
+            .constants
+            .values()
+            .filter_map(|node| {
+                self.compiler
+                    .var_resolution
+                    .get(node)
+                    .and_then(|var| bindings.variables.get(var))
+                    .copied()
+            })
+            .collect();
+        self.parser_info(
+            node,
+            "import_pattern",
+            nu_protocol::ir::ParserInfo::ImportPattern(Box::new(pattern)),
+        )?;
+        self.keyword_call(node, b"use", input, output)
+    }
+
+    pub(crate) fn lower_source(
+        &mut self,
+        node: NodeId,
+        input: Option<RegId>,
+        output: RegId,
+    ) -> Result<(), SourceError> {
+        let root = self
+            .compiler
+            .sources
+            .sourced
+            .get(&node)
+            .copied()
+            .ok_or_else(|| source_error(node, "Source has no local frontend registration"))?;
+        let block = self
+            .bindings
+            .and_then(|b| b.blocks.get(&node))
+            .copied()
+            .ok_or_else(|| source_error(node, "Source has no runtime block"))?;
+        let span = self.compiler.get_span(root);
+        let path = self
+            .compiler
+            .file_offsets
+            .iter()
+            .find(|(_, start, end)| *start <= span.start && span.end <= *end)
+            .map(|(name, _, _)| name.clone())
+            .ok_or_else(|| source_error(node, "Source has no filename"))?;
+        let argument = self.next_register(node)?;
+        self.load_string(node, argument, &path)?;
+        self.emit(node, Instruction::PushPositional { src: argument })?;
+        self.parser_info(
+            node,
+            "block_id",
+            nu_protocol::ir::ParserInfo::BlockId(block),
+        )?;
+        self.parser_info(
+            node,
+            "block_id_name",
+            nu_protocol::ir::ParserInfo::Path(path),
+        )?;
+        self.keyword_call(
+            node,
+            if matches!(self.compiler.get_node(node), AstNode::SourceEnv { .. }) {
+                b"source-env"
+            } else {
+                b"source"
+            },
+            input,
+            output,
+        )
+    }
+
+    fn parser_info(
+        &mut self,
+        node: NodeId,
+        name: &str,
+        info: nu_protocol::ir::ParserInfo,
+    ) -> Result<(), SourceError> {
+        let name = self.builder.data(name).map_err(|e| source_error(node, e))?;
+        self.emit(
+            node,
+            Instruction::PushParserInfo {
+                name,
+                info: Box::new(info),
+            },
+        )
+    }
+
+    fn keyword_call(
+        &mut self,
+        node: NodeId,
+        name: &[u8],
+        input: Option<RegId>,
+        output: RegId,
+    ) -> Result<(), SourceError> {
+        let builtin = self
+            .compiler
+            .find_builtin(name)
+            .ok_or_else(|| source_error(node, "Parser keyword is not available in the runtime"))?;
+        let decl_id = self
+            .bindings
+            .and_then(|b| b.builtins.get(&builtin))
+            .copied()
+            .ok_or_else(|| source_error(node, "Parser keyword has no runtime ID"))?;
+        self.emit(
+            node,
+            Instruction::RedirectOut {
+                mode: self.redirect_out,
+            },
+        )?;
+        self.emit(
+            node,
+            Instruction::RedirectErr {
+                mode: self.redirect_err,
+            },
+        )?;
+        if let Some(input) = input {
+            if input != output {
+                self.emit(
+                    node,
+                    Instruction::Move {
+                        dst: output,
+                        src: input,
+                    },
+                )?;
+            }
+        } else {
+            self.load_literal(node, output, Literal::Empty)?;
+        }
+        self.emit(
+            node,
+            Instruction::Call {
+                decl_id,
+                src_dst: output,
+            },
+        )
+    }
+
     pub(crate) fn lower_pipeline(
         &mut self,
         node: NodeId,
@@ -104,6 +278,17 @@ impl IrGenerator<'_> {
         }
         let call = self.compiler.get_call(node);
         let resolution = self.compiler.call_resolution.get(&node);
+        if let Some(resolution) = resolution
+            && let Decl::Builtin(id) = resolution.decl_id
+            && self.compiler.runtime_keywords.contains(&id)
+            && self
+                .compiler
+                .builtin_signatures
+                .get(&id)
+                .is_some_and(|s| s.name == "collect")
+        {
+            return self.lower_collect(node, input, output);
+        }
         let external =
             call.has_caret || resolution.is_none() || resolution.is_some_and(|r| r.external);
         let parts = resolution
@@ -134,9 +319,14 @@ impl IrGenerator<'_> {
             }
         }
         .ok_or_else(|| source_error(node, "Command has no executable runtime registration"))?;
+        let is_parser_wrapper = call.parts.first().is_some_and(|head| {
+            let name = self.compiler.get_span_contents(*head);
+            name == b"where" || name == b"run" || name == b"source" || name == b"source-env"
+        });
         if let Some(resolution) = resolution
             && let Decl::Builtin(id) = resolution.decl_id
             && self.compiler.runtime_keywords.contains(&id)
+            && !is_parser_wrapper
         {
             return Err(source_error(
                 node,
@@ -239,8 +429,9 @@ impl IrGenerator<'_> {
                             },
                         )?;
                     }
-                    // Materialize each argument before the next expression can produce side effects.
-                    self.emit(value, Instruction::Collect { src_dst: reg })?;
+                    // Finish potentially lazy arguments before later effects. Scalar
+                    // syntax and ordinary variables already hold collected values.
+                    self.collect_value(value, reg)?;
                     if external
                         && matches!(
                             self.compiler.get_node(value),
@@ -326,6 +517,54 @@ impl IrGenerator<'_> {
             },
         )
     }
+
+    fn lower_collect(
+        &mut self,
+        node: NodeId,
+        input: Option<RegId>,
+        output: RegId,
+    ) -> Result<(), SourceError> {
+        if let Some(src) = input {
+            if src != output {
+                self.emit(node, Instruction::Move { dst: output, src })?;
+            }
+        } else {
+            self.load_literal(node, output, Literal::Empty)?;
+        }
+        self.emit(node, Instruction::CheckedCollect { src_dst: output })?;
+        let closure = self.compiler.call_resolution[&node]
+            .ordered
+            .iter()
+            .find_map(|arg| {
+                if let OrderedArg::Positional { value, .. } = arg {
+                    Some(*value)
+                } else {
+                    None
+                }
+            });
+        if let Some(closure) = closure {
+            let closure_reg = self.next_register(closure)?;
+            let modes = (self.redirect_out, self.redirect_err);
+            self.redirect_out = RedirectMode::Value;
+            self.redirect_err = RedirectMode::Caller;
+            let result = self.lower_node(closure, None, closure_reg);
+            self.redirect_out = modes.0;
+            self.redirect_err = modes.1;
+            result?;
+            let argument = self.next_register(node)?;
+            self.emit(
+                node,
+                Instruction::Clone {
+                    dst: argument,
+                    src: output,
+                },
+            )?;
+            self.emit(node, Instruction::PushPositional { src: closure_reg })?;
+            self.emit(node, Instruction::PushPositional { src: argument })?;
+            self.keyword_call(node, b"do", Some(output), output)?;
+        }
+        Ok(())
+    }
 }
 
 fn redirect_mode(dest: &OutDest) -> RedirectMode {
@@ -357,7 +596,25 @@ pub(super) fn input_dependencies(compiler: &crate::compiler::Compiler) -> Vec<bo
                 cache[node.get()] = Some(value);
                 return value;
             }
-            AstNode::Def { .. } | AstNode::Closure { .. } => vec![],
+            AstNode::Def { .. }
+            | AstNode::TypeAlias { .. }
+            | AstNode::Module { .. }
+            | AstNode::Export { .. }
+            | AstNode::Hide { .. }
+            | AstNode::Closure { .. } => vec![],
+            AstNode::Use { module, members } => {
+                [Some(*module), *members].into_iter().flatten().collect()
+            }
+            AstNode::Where { call } => vec![*call],
+            AstNode::Run { call } => vec![*call],
+            AstNode::Source { call } => vec![*call],
+            AstNode::SourceEnv { call } => vec![*call],
+            AstNode::ExportEnv { block } => vec![*block],
+            AstNode::OverlayNew { .. } => vec![],
+            AstNode::OverlayUse { module, members } => {
+                [Some(*module), *members].into_iter().flatten().collect()
+            }
+            AstNode::OverlayHide { .. } => vec![],
             AstNode::Block(id) => compiler.blocks[id.get()].nodes.clone(),
             AstNode::Pipeline(id) => compiler.pipelines[id.get()]
                 .nodes
@@ -384,6 +641,11 @@ pub(super) fn input_dependencies(compiler: &crate::compiler::Compiler) -> Vec<bo
             }
             AstNode::StringInterp(id) => compiler.string_interps[id.get()].parts.clone(),
             AstNode::BinaryOp { lhs, rhs, .. } | AstNode::Range { lhs, rhs } => vec![*lhs, *rhs],
+            AstNode::RangeBounds {
+                start, next, end, ..
+            } => [*start, *next, *end].into_iter().flatten().collect(),
+            AstNode::RestPattern(variable) => variable.iter().copied().collect(),
+            AstNode::Not(operand) => vec![*operand],
             AstNode::MemberAccess { target, .. } => vec![*target],
             AstNode::PipeElement { expr, redirection } => {
                 [Some(*expr), *redirection].into_iter().flatten().collect()
@@ -396,12 +658,15 @@ pub(super) fn input_dependencies(compiler: &crate::compiler::Compiler) -> Vec<bo
                 let matched = &compiler.matches[id.get()];
                 std::iter::once(matched.target)
                     .chain(matched.match_arms.iter().map(|(_, body)| *body))
+                    .chain(matched.guards.iter().flatten().copied())
                     .collect()
             }
             AstNode::Statement(expr) | AstNode::Spread(expr) | AstNode::Return(Some(expr)) => {
                 vec![*expr]
             }
-            AstNode::Let { initializer, .. } => vec![*initializer],
+            AstNode::Let { initializer, .. } | AstNode::Const { initializer, .. } => {
+                vec![*initializer]
+            }
             AstNode::If {
                 condition,
                 then_block,

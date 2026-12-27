@@ -81,7 +81,32 @@ impl IrGenerator<'_> {
             )?;
             self.set_label(node, error)?;
             if let Some(catch) = catch {
-                self.lower_node(catch, Some(output), output)?;
+                let body = if let AstNode::Closure { params, block } =
+                    *self.compiler.get_node(catch)
+                {
+                    if let Some(params) = params {
+                        let params = self.compiler.get_params(params);
+                        if let Some(&parameter) = params.nodes.first()
+                            && let AstNode::PosParam { name, .. } =
+                                *self.compiler.get_node(parameter)
+                        {
+                            let value = self.next_register(catch)?;
+                            self.emit(
+                                catch,
+                                Instruction::Clone {
+                                    dst: value,
+                                    src: output,
+                                },
+                            )?;
+                            let var_id = self.variable_id(name)?;
+                            self.emit(catch, Instruction::StoreVariable { var_id, src: value })?;
+                        }
+                    }
+                    block
+                } else {
+                    catch
+                };
+                self.lower_node(body, Some(output), output)?;
             } else {
                 self.load_literal(node, output, Literal::Empty)?;
             }
@@ -138,9 +163,9 @@ impl IrGenerator<'_> {
         self.redirect_err = modes.1;
         self.emit(node, Instruction::Collect { src_dst: target })?;
         let end = self.builder.label();
-        let mut labels = vec![];
-        for &(pattern, _) in &matched.match_arms {
-            let label = self.builder.label();
+        for (index, &(pattern, body)) in matched.match_arms.iter().enumerate() {
+            let matched_label = self.builder.label();
+            let next_arm = self.builder.label();
             let pattern_value = self.pattern(pattern)?;
             self.branch(
                 pattern,
@@ -149,29 +174,43 @@ impl IrGenerator<'_> {
                     src: target,
                     index: 0,
                 },
-                label,
+                matched_label,
             )?;
-            labels.push(label);
-        }
-        self.load_literal(node, output, Literal::Empty)?;
-        self.emit(node, Instruction::Drop { src: target })?;
-        self.branch(node, Instruction::Jump { index: 0 }, end)?;
-        for (&(pattern, body), label) in matched.match_arms.iter().zip(labels) {
-            self.set_label(node, label)?;
-            self.emit(node, Instruction::Drop { src: target })?;
+            self.branch(node, Instruction::Jump { index: 0 }, next_arm)?;
+            self.set_label(node, matched_label)?;
             let start = self.builder.here();
+            if let Some(guard) = matched.guards[index] {
+                let condition = self.next_register(guard)?;
+                self.lower_node(guard, None, condition)?;
+                self.collect_value(guard, condition)?;
+                self.emit(guard, Instruction::Not { src_dst: condition })?;
+                self.branch(
+                    guard,
+                    Instruction::BranchIf {
+                        cond: condition,
+                        index: 0,
+                    },
+                    next_arm,
+                )?;
+            }
+            self.emit(node, Instruction::Drop { src: target })?;
             self.lower_node(body, input, output)?;
             if let Some(scope) = self.bindings.and_then(|b| b.scopes.get(&pattern)) {
                 self.builder.record_scope(start, scope.clone());
             }
             self.branch(node, Instruction::Jump { index: 0 }, end)?;
+            self.set_label(node, next_arm)?;
         }
+        self.load_literal(node, output, Literal::Empty)?;
+        self.emit(node, Instruction::Drop { src: target })?;
         self.set_label(node, end)
     }
 
     fn pattern(&mut self, node: NodeId) -> Result<Pattern, SourceError> {
         Ok(match self.compiler.get_node(node) {
             AstNode::Variable => Pattern::Variable(self.variable_id(node)?),
+            AstNode::RestPattern(Some(variable)) => Pattern::Rest(self.variable_id(*variable)?),
+            AstNode::RestPattern(None) => Pattern::IgnoreRest,
             AstNode::Name | AstNode::String if self.compiler.get_span_contents(node) == b"_" => {
                 Pattern::IgnoreValue
             }
@@ -194,6 +233,40 @@ impl IrGenerator<'_> {
                     })
                     .collect::<Result<_, SourceError>>()?,
             ),
+            AstNode::RangeBounds {
+                start,
+                next,
+                end,
+                inclusive,
+            } => {
+                if next.is_some() {
+                    return Err(source_error(
+                        node,
+                        "Stepped ranges are not supported in match patterns",
+                    ));
+                }
+                let start = start
+                    .map(|bound| self.pattern_value(bound))
+                    .transpose()?
+                    .unwrap_or_else(|| Value::nothing(self.span(node)));
+                let end = end
+                    .map(|bound| self.pattern_value(bound))
+                    .transpose()?
+                    .unwrap_or_else(|| Value::nothing(self.span(node)));
+                let range = Range::new(
+                    start,
+                    Value::nothing(self.span(node)),
+                    end,
+                    if *inclusive {
+                        RangeInclusion::Inclusive
+                    } else {
+                        RangeInclusion::RightExclusive
+                    },
+                    self.span(node),
+                )
+                .map_err(|e| source_error(node, e.to_string()))?;
+                Pattern::Range(range)
+            }
             AstNode::Range { lhs, rhs } => {
                 if matches!(self.compiler.get_node(*lhs), AstNode::Range { .. })
                     || matches!(self.compiler.get_node(*rhs), AstNode::Range { .. })

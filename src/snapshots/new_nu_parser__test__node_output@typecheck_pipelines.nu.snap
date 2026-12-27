@@ -1,6 +1,6 @@
 ---
 source: src/test.rs
-assertion_line: 112
+assertion_line: 122
 expression: evaluate_example(path)
 input_file: tests/typecheck_pipelines.nu
 ---
@@ -245,9 +245,9 @@ input_file: tests/typecheck_pipelines.nu
 74: int
 75: unknown
 76: unknown
-77: oneof<int, string>
-78: oneof<int, string>
-79: oneof<int, string>
+77: string
+78: string
+79: string
 80: ()
 81: int
 82: unknown
@@ -256,9 +256,9 @@ input_file: tests/typecheck_pipelines.nu
 85: string
 86: unknown
 87: unknown
-88: oneof<int, string>
-89: oneof<int, string>
-90: oneof<int, string>
+88: int
+89: int
+90: int
 91: ()
 92: int
 93: unknown
@@ -273,39 +273,39 @@ input_file: tests/typecheck_pipelines.nu
 102: int
 103: int
 104: ()
-105: string
+105: error
 106: string
 107: string
 108: unknown
 109: unknown
-110: string
-111: string
-112: string
+110: error
+111: error
+112: error
 113: ()
-114: oneof<int, string>
+114: error
 115: bool
 116: bool
 117: unknown
 118: unknown
-119: oneof<int, string>
-120: oneof<int, string>
-121: oneof<int, string>
+119: error
+120: error
+121: error
 122: ()
-123: string
+123: error
 124: unknown
-125: string
-126: string
+125: error
+126: error
 127: ()
-128: int
+128: error
 129: unknown
 130: string
 131: record<value: string>
 132: record<value: string>
 133: unknown
 134: unknown
-135: int
-136: int
-137: int
+135: error
+136: error
+137: error
 138: ()
 139: unknown
 140: forbidden
@@ -321,6 +321,8 @@ input_file: tests/typecheck_pipelines.nu
 150: ()
 ==== TYPE ERRORS ====
 Error (NodeId 30): Block output type `oneof<int, string>` does not match any of the declared output types: `string, int`
-Error (NodeId 79): Expected string, got oneof<int, string>
-Error (NodeId 90): Expected int, got oneof<int, string>
+Error (NodeId 110): Command does not support string input
+Error (NodeId 119): Command does not support bool input
+Error (NodeId 125): Command does not support nothing input
+Error (NodeId 135): Command does not support record<value: string> input
 Error (NodeId 148): Block output type `string` does not match any of the declared output types: `int`

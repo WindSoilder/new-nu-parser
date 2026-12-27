@@ -2518,6 +2518,7 @@ dependencies = [
  "ctrlc",
  "insta",
  "logos",
+ "nu-cmd-extra",
  "nu-cmd-lang",
  "nu-cmd-plugin",
  "nu-command",
@@ -2698,6 +2699,30 @@ dependencies = [
  "nu-engine",
  "nu-parser",
  "nu-protocol",
+]
+
+[[package]]
+name = "nu-cmd-extra"
+version = "0.118.1"
+dependencies = [
+ "fancy-regex",
+ "heck",
+ "indexmap",
+ "itertools 0.15.0",
+ "mime",
+ "nu-ansi-term",
+ "nu-cmd-base",
+ "nu-engine",
+ "nu-heavy-utils",
+ "nu-pretty-hex",
+ "nu-protocol",
+ "nu-utils",
+ "num-traits",
+ "quote",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "v_htmlescape",
 ]
 
 [[package]]

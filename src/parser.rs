@@ -13,6 +13,10 @@ pub struct Parser {
     tokens: Tokens,
     editing: bool,
     completeness: InputCompleteness,
+    /// Parenthesized pipelines treat newline/comment trivia as whitespace.
+    /// Nested executable blocks restore statement-oriented newline handling.
+    soft_newlines: bool,
+    row_mode: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +70,7 @@ pub struct Call {
     pub parts: Vec<NodeId>,
     pub has_caret: bool,
     pub as_alias: bool,
+    pub force_builtin: bool,
 }
 
 impl Call {
@@ -74,6 +79,7 @@ impl Call {
             parts,
             has_caret,
             as_alias,
+            force_builtin: false,
         }
     }
 }
@@ -127,11 +133,16 @@ impl Record {
 pub struct Match {
     pub target: NodeId,
     pub match_arms: Vec<(NodeId, NodeId)>,
+    pub guards: Vec<Option<NodeId>>,
 }
 
 impl Match {
     pub fn new(target: NodeId, match_arms: Vec<(NodeId, NodeId)>) -> Self {
-        Self { target, match_arms }
+        Self {
+            target,
+            guards: vec![None; match_arms.len()],
+            match_arms,
+        }
     }
 }
 
@@ -180,7 +191,7 @@ impl Pipeline {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockContext {
     Parentheses,
-    /// Editing subexpressions inside a string interpolation.
+    /// Subexpressions inside a string interpolation.
     Interpolation,
     /// This block is a whole block of code not wrapped in curlies (e.g., a file)
     Bare,
@@ -225,6 +236,12 @@ impl AssignmentOrExpression {
 pub enum AstNode {
     Int,
     Float,
+    Duration,
+    Filesize,
+    Datetime,
+    Binary,
+    /// A standalone cell-path value, or an argument shaped by its signature.
+    CellPath,
     String,
     RawString,
     StringInterp(StringInterpId),
@@ -273,6 +290,15 @@ pub enum AstNode {
     RegexMatch,
     NotRegexMatch,
     In,
+    NotIn,
+    Has,
+    NotHas,
+    StartsWith,
+    NotStartsWith,
+    EndsWith,
+    NotEndsWith,
+    OlderThan,
+    NewerThan,
     Append,
     And,
     Xor,
@@ -297,6 +323,11 @@ pub enum AstNode {
         ty: Option<NodeId>,
         initializer: NodeId,
         is_mutable: bool,
+    },
+    Const {
+        variable_name: NodeId,
+        ty: Option<NodeId>,
+        initializer: NodeId,
     },
     While {
         condition: NodeId,
@@ -370,7 +401,70 @@ pub enum AstNode {
         new_name: NodeId,
         old_name: NodeId,
     },
-
+    TypeAlias {
+        name: NodeId,
+        ty: NodeId,
+    },
+    Module {
+        name: NodeId,
+        block: NodeId,
+    },
+    /// Import declarations from a module. Import resolution is performed by a
+    /// later module/export pass; this node preserves the parser-native syntax.
+    Use {
+        module: NodeId,
+        members: Option<NodeId>,
+    },
+    /// Export a parser declaration from the containing module. The module
+    /// registry/export binding pass consumes this boundary later.
+    Export {
+        inner: NodeId,
+    },
+    /// Hide declarations or builtins from the current lexical scope.
+    Hide {
+        names: NodeId,
+    },
+    /// Parser-native `where` wrapper. The inner call is kept so the runtime
+    /// command can receive an explicit closure predicate. Bare row-condition
+    /// shorthand still requires a later row-condition lowering pass.
+    Where {
+        call: NodeId,
+    },
+    /// Parser-native `run` wrapper. Dynamic script loading metadata is not
+    /// available to this frontend yet, so the inner runtime call is preserved.
+    Run {
+        call: NodeId,
+    },
+    /// Parser-native `source` wrapper. File loading and parse-time scope
+    /// effects require a later source/module pass; the call is preserved here.
+    Source {
+        call: NodeId,
+    },
+    /// Parser-native `source-env` wrapper. File loading and parse-time scope
+    /// effects require a later source/module pass; the call is preserved here.
+    SourceEnv {
+        call: NodeId,
+    },
+    /// Parser-native `export-env` block. Environment publication across
+    /// module/import boundaries requires a later module scope pass.
+    ExportEnv {
+        block: NodeId,
+    },
+    /// Parser-native `overlay new` declaration. Activation and import/hide
+    /// semantics are handled by a later overlay scope pass.
+    OverlayNew {
+        name: NodeId,
+    },
+    /// Parser-native `overlay use` declaration. Activation and imported
+    /// command binding require a later overlay/module scope pass.
+    OverlayUse {
+        module: NodeId,
+        members: Option<NodeId>,
+    },
+    /// Parser-native `overlay hide` declaration.
+    OverlayHide {
+        name: NodeId,
+    },
     /// Long flag ('--' + one or more letters)
     FlagLong(NodeId),
     /// Short flag ('-' + single letter)
@@ -386,6 +480,8 @@ pub enum AstNode {
         name: NodeId,
         value: NodeId,
     },
+    RestPattern(Option<NodeId>),
+    Not(NodeId),
     BinaryOp {
         lhs: NodeId,
         op: NodeId,
@@ -394,6 +490,12 @@ pub enum AstNode {
     Range {
         lhs: NodeId,
         rhs: NodeId,
+    },
+    RangeBounds {
+        start: Option<NodeId>,
+        next: Option<NodeId>,
+        end: Option<NodeId>,
+        inclusive: bool,
     },
     List(ListId),
     Table(TableId),
@@ -454,6 +556,15 @@ impl AstNode {
             | AstNode::RegexMatch
             | AstNode::NotRegexMatch
             | AstNode::In
+            | AstNode::NotIn
+            | AstNode::Has
+            | AstNode::NotHas
+            | AstNode::StartsWith
+            | AstNode::NotStartsWith
+            | AstNode::EndsWith
+            | AstNode::NotEndsWith
+            | AstNode::OlderThan
+            | AstNode::NewerThan
             | AstNode::Append => 80,
             AstNode::And => 50,
             AstNode::Xor => 45,
@@ -476,6 +587,8 @@ impl Parser {
             tokens,
             editing: false,
             completeness: InputCompleteness::Complete,
+            soft_newlines: false,
+            row_mode: false,
         }
     }
 
@@ -492,6 +605,93 @@ impl Parser {
         self.compiler.root = Some(self.block(BlockContext::Bare));
 
         self.compiler
+    }
+
+    pub(crate) fn parse_row_condition(mut self, span: Span) -> (Compiler, NodeId) {
+        let parameter = self.create_node(AstNode::Variable, span.start, span.start);
+        self.compiler
+            .synthetic_variable_names
+            .insert(parameter, b"it".to_vec());
+        self.row_mode = true;
+        let expression = self.expression();
+        if self.has_tokens() {
+            self.error("Unexpected token in row predicate");
+        }
+        self.row_fields(expression, parameter, true);
+        self.compiler.params.push(Params::new(vec![]));
+        let pos = self.create_node(
+            AstNode::PosParam {
+                name: parameter,
+                ty: None,
+                custom_completion: None,
+                default: None,
+                is_optional: false,
+            },
+            span.start,
+            span.start,
+        );
+        self.compiler
+            .params
+            .last_mut()
+            .expect("new row params")
+            .nodes
+            .push(pos);
+        let params = self.create_node(
+            AstNode::Params(ParamsId::new(self.compiler.params.len() - 1)),
+            span.start,
+            span.start,
+        );
+        self.compiler.blocks.push(Block::new(vec![expression]));
+        let block = self.create_node(
+            AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+            span.start,
+            span.end,
+        );
+        let closure = self.create_node(
+            AstNode::Closure {
+                params: Some(params),
+                block,
+            },
+            span.start,
+            span.end,
+        );
+        (self.compiler, closure)
+    }
+
+    fn row_fields(&mut self, node: NodeId, parameter: NodeId, field: bool) {
+        if self.compiler.row_subexpressions.contains(&node) {
+            return;
+        }
+        match *self.compiler.get_node(node) {
+            AstNode::BinaryOp { lhs, op, rhs } => {
+                self.row_fields(lhs, parameter, true);
+                self.row_fields(
+                    rhs,
+                    parameter,
+                    matches!(
+                        self.compiler.get_node(op),
+                        AstNode::And | AstNode::Or | AstNode::Xor
+                    ),
+                );
+            }
+            AstNode::Not(operand) => self.row_fields(operand, parameter, field),
+            AstNode::MemberAccess { target, .. } => self.row_fields(target, parameter, field),
+            AstNode::String | AstNode::Name
+                if field
+                    && !matches!(
+                        self.compiler.get_span_contents(node).first(),
+                        Some(b'\'' | b'"' | b'`')
+                    ) =>
+            {
+                let span = self.compiler.get_span(node);
+                let key = self.create_node(AstNode::String, span.start, span.end);
+                self.compiler.ast_nodes[node.get()] = AstNode::MemberAccess {
+                    target: parameter,
+                    field: key,
+                };
+            }
+            _ => {}
+        }
     }
 
     /// Parse editing input, retaining recoverable structure and comment regions.
@@ -629,13 +829,10 @@ impl Parser {
     fn pipeline(&mut self, first_element: NodeId, span_start: usize) -> NodeId {
         let mut pipe_elements = vec![first_element];
         let mut nexts = vec![];
-        while self.is_pipelike() {
+        while self.is_pipelike() || self.skip_to_continuation_pipe() {
             let pipe = self.pipelike();
             nexts.push(pipe);
-            // maybe a new time
-            if self.is_newline() {
-                self.tokens.advance()
-            }
+            self.skip_trivia();
             pipe_elements.push(self.pipe_element());
         }
         self.compiler
@@ -674,7 +871,7 @@ impl Parser {
             );
         }
         // pipeline with one element is an expression actually
-        if !self.is_pipelike() {
+        if !self.is_pipelike() && !self.skip_to_continuation_pipe() {
             return first_id;
         }
         self.pipeline(first_id, span_start)
@@ -685,13 +882,70 @@ impl Parser {
         let span_start = self.position();
         let first_id = self.pipe_element();
         // pipeline with one element is an expression actually.
-        if !self.is_pipelike() {
+        if !self.is_pipelike() && !self.skip_to_continuation_pipe() {
             return first_id;
         }
         self.pipeline(first_id, span_start)
     }
 
+    /// A leading pipe continues the previous expression across comment/newline
+    /// trivia. Leave trivia untouched when the next token starts a statement.
+    fn skip_to_continuation_pipe(&mut self) -> bool {
+        if !matches!(self.tokens.peek_token(), Token::Newline | Token::Comment) {
+            return false;
+        }
+        let saved = self.tokens.pos();
+        let mut newline = false;
+        while matches!(self.tokens.peek_token(), Token::Newline | Token::Comment) {
+            newline |= self.tokens.peek_token() == Token::Newline;
+            self.tokens.advance();
+        }
+        if newline
+            && matches!(
+                self.tokens.peek_token(),
+                Token::Pipe | Token::ErrGreaterThanPipe | Token::OutErrGreaterThanPipe
+            )
+        {
+            true
+        } else {
+            self.tokens.set_pos(saved);
+            false
+        }
+    }
+
+    fn skip_trivia(&mut self) {
+        while self.is_newline() || self.is_comment() {
+            self.tokens.advance();
+        }
+    }
+
+    fn skip_soft_trivia(&mut self) {
+        if self.soft_newlines {
+            self.skip_trivia();
+        }
+    }
+
+    fn has_expression_space(&self) -> bool {
+        if self.soft_newlines && matches!(self.tokens.peek_token(), Token::Newline | Token::Comment)
+        {
+            return true;
+        }
+        let start = self.tokens.peek_span().start;
+        start > 0
+            && self.compiler.source.get(start - 1).is_some_and(|byte| {
+                matches!(byte, b' ' | b'\t') || self.soft_newlines && matches!(byte, b'\r' | b'\n')
+            })
+    }
+
     fn math_expression(&mut self, allow_assignment: bool) -> AssignmentOrExpression {
+        self.math_expression_from(allow_assignment, 0)
+    }
+
+    fn math_expression_from(
+        &mut self,
+        allow_assignment: bool,
+        minimum_precedence: usize,
+    ) -> AssignmentOrExpression {
         let _span = span!();
         let mut expr_stack = Vec::<(NodeId, NodeId)>::new();
 
@@ -707,12 +961,26 @@ impl Parser {
         } else if self.is_keyword(b"try") {
             return AssignmentOrExpression::Expression(self.try_expression());
         }
-        // TODO
-        // } else if self.is_keyword(b"where") {
-        // }
+        if self.is_keyword(b"where") {
+            return AssignmentOrExpression::Expression(self.where_expression());
+        } else if self.is_keyword(b"run") {
+            return AssignmentOrExpression::Expression(self.run_expression());
+        } else if self.is_source_env_keyword() {
+            return AssignmentOrExpression::Expression(self.source_env_expression());
+        } else if self.is_keyword(b"source") {
+            return AssignmentOrExpression::Expression(self.source_expression());
+        } else if self.is_export_env_keyword() {
+            return AssignmentOrExpression::Expression(self.export_env_expression());
+        } else if self.is_keyword(b"overlay") {
+            return AssignmentOrExpression::Expression(self.overlay_expression());
+        }
 
         // Otherwise assume a math expression
-        let mut leftmost = self.simple_expression(BarewordContext::Call);
+        let mut leftmost = self.simple_expression(if self.row_mode {
+            BarewordContext::String
+        } else {
+            BarewordContext::Call
+        });
 
         if self.is_equals() {
             if !allow_assignment {
@@ -735,10 +1003,25 @@ impl Parser {
         }
 
         while self.has_tokens() {
+            self.skip_soft_trivia();
             if self.is_operator() {
-                let missing_space_before_op = !self.is_horizontal_space();
-                let op = self.operator();
-                let missing_space_after_op = !self.is_horizontal_space();
+                let missing_space_before_op = !self.has_expression_space();
+                let op = if minimum_precedence > 0 {
+                    let saved = self.tokens.pos();
+                    let checkpoint = self.compiler.ast_nodes.len();
+                    let candidate = self.operator();
+                    if self.operator_precedence(candidate) < minimum_precedence {
+                        self.compiler.ast_nodes.truncate(checkpoint);
+                        self.compiler.spans.truncate(checkpoint);
+                        self.tokens.set_pos(saved);
+                        break;
+                    }
+                    candidate
+                } else {
+                    self.operator()
+                };
+                let missing_space_after_op = !self.has_expression_space();
+                self.skip_soft_trivia();
 
                 if missing_space_before_op {
                     self.error_on_node("missing space before operator", op);
@@ -755,7 +1038,12 @@ impl Parser {
                 }
 
                 let rhs = if self.is_simple_expression() {
-                    self.simple_expression(BarewordContext::Call)
+                    let context = if self.is_keyword(b"not") {
+                        BarewordContext::Call
+                    } else {
+                        BarewordContext::String
+                    };
+                    self.simple_expression(context)
                 } else {
                     self.error("incomplete math expression")
                 };
@@ -805,6 +1093,68 @@ impl Parser {
         AssignmentOrExpression::Expression(leftmost)
     }
 
+    fn range_expression(&mut self, start: Option<NodeId>, span_start: usize) -> NodeId {
+        self.tokens.advance(); // ..
+        let inclusive =
+            if self.tokens.peek_token() == Token::LessThan && !self.is_horizontal_space() {
+                self.tokens.advance();
+                false
+            } else if self.tokens.peek_token() == Token::Equals && !self.is_horizontal_space() {
+                self.tokens.advance();
+                true
+            } else {
+                true
+            };
+        let rhs = if !self.is_horizontal_space() && self.is_simple_expression() {
+            Some(self.simple_expression(BarewordContext::String))
+        } else {
+            None
+        };
+        let span_end = rhs.map_or(self.position(), |node| self.get_span_end(node));
+        let (next, end, inclusive) = match rhs.map(|node| *self.compiler.get_node(node)) {
+            Some(AstNode::Range { lhs, rhs }) => {
+                if !inclusive {
+                    self.error_on_node("only the final range separator can be exclusive", lhs);
+                }
+                (Some(lhs), Some(rhs), inclusive)
+            }
+            Some(AstNode::RangeBounds {
+                start: next,
+                next: extra,
+                end,
+                inclusive: inner,
+            }) => {
+                if let Some(rhs) = rhs {
+                    if !inclusive {
+                        self.error_on_node("only the final range separator can be exclusive", rhs);
+                    }
+                    if extra.is_some() {
+                        self.error_on_node("too many range bounds", rhs);
+                    }
+                }
+                (next, end, inner)
+            }
+            _ => (None, rhs, inclusive),
+        };
+        if start.is_none() && end.is_none() {
+            return self.error("range requires a bound");
+        }
+        if let (Some(lhs), None, Some(rhs), true) = (start, next, end, inclusive) {
+            self.create_node(AstNode::Range { lhs, rhs }, span_start, span_end)
+        } else {
+            self.create_node(
+                AstNode::RangeBounds {
+                    start,
+                    next,
+                    end,
+                    inclusive,
+                },
+                span_start,
+                span_end,
+            )
+        }
+    }
+
     pub fn simple_expression(&mut self, bareword_context: BarewordContext) -> NodeId {
         let _span = span!();
 
@@ -817,17 +1167,42 @@ impl Parser {
 
         let (token, span) = self.tokens.peek();
 
+        if (matches!(bareword_context, BarewordContext::Call) || self.row_mode)
+            && self.is_keyword(b"not")
+        {
+            self.tokens.advance();
+            let operand = self.math_expression_from(false, 60).get_node_id();
+            return self.create_node(
+                AstNode::Not(operand),
+                span_start,
+                self.get_span_end(operand),
+            );
+        }
+
         let mut expr = match token {
             Token::LCurly => self.record_or_closure(),
-            Token::Caret => self.call(false),
+            Token::Caret | Token::Percent => self.call(false),
             Token::LParen => {
                 self.tokens.advance();
+                let row_mode = self.row_mode;
+                self.row_mode = false;
                 if self.tokens.peek_token() == Token::RParen {
-                    self.error("use null instead of ()")
+                    let end = self.tokens.peek_span().end;
+                    self.tokens.advance();
+                    self.row_mode = row_mode;
+                    let node = self.create_node(AstNode::Null, span_start, end);
+                    if row_mode {
+                        self.compiler.row_subexpressions.insert(node);
+                    }
+                    node
                 } else {
                     let nodes = self.statement_sequence(BlockContext::Parentheses);
                     self.rparen();
+                    self.row_mode = row_mode;
                     if nodes.len() == 1 {
+                        if row_mode {
+                            self.compiler.row_subexpressions.insert(nodes[0]);
+                        }
                         nodes[0]
                     } else {
                         self.compiler.blocks.push(Block::new(nodes));
@@ -850,40 +1225,138 @@ impl Parser {
                     // replace it with empty string.
                     self.create_node(AstNode::String, span.start, span.start)
                 } else {
-                    let output = if self.editing {
-                        let nodes = self.statement_sequence(BlockContext::Interpolation);
-                        if nodes.len() == 1 {
-                            nodes[0]
-                        } else {
-                            self.compiler.blocks.push(Block::new(nodes));
-                            let end = self.position();
-                            self.create_node(
-                                AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
-                                span_start,
-                                end,
-                            )
-                        }
+                    let nodes = self.statement_sequence(BlockContext::Interpolation);
+                    let output = if nodes.len() == 1 {
+                        nodes[0]
                     } else {
-                        self.expression()
+                        self.compiler.blocks.push(Block::new(nodes));
+                        let end = self.position();
+                        self.create_node(
+                            AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                            span_start,
+                            end,
+                        )
                     };
                     self.string_interp_rparen();
                     output
                 }
             }
+            Token::DotDot
+                if matches!(bareword_context, BarewordContext::Call)
+                    && self.tokens.peek_ahead(1).is_some_and(|(next, s)| {
+                        next == Token::ForwardSlash && s.start == span.end
+                    }) =>
+            {
+                self.call(false)
+            }
+            Token::DotDot => self.range_expression(None, span_start),
             Token::LSquare => self.list_or_table(),
-            Token::Int => self.advance_node(AstNode::Int, span),
-            Token::Float => self.advance_node(AstNode::Float, span),
+            Token::BinaryPrefix => self.binary_literal(),
+            Token::Int => self.number_literal(AstNode::Int, span),
+            Token::Float => self.number_literal(AstNode::Float, span),
+            Token::Datetime => self.advance_node(AstNode::Datetime, span),
+            Token::Dash => {
+                self.tokens.advance();
+                let (next, number) = self.tokens.peek();
+                let quantity = self.quantity_kind(number.start, number.end);
+                if number.start == span.end && next == Token::Bareword && quantity.is_some() {
+                    self.advance_node(quantity.unwrap(), Span::new(span.start, number.end))
+                } else if number.start == span.end && matches!(next, Token::Int | Token::Float) {
+                    self.number_literal(
+                        if next == Token::Int {
+                            AstNode::Int
+                        } else {
+                            AstNode::Float
+                        },
+                        Span::new(span.start, number.end),
+                    )
+                } else {
+                    let mut end = span.end;
+                    while self.has_tokens()
+                        && self.tokens.peek_span().start == end
+                        && matches!(
+                            self.tokens.peek_token(),
+                            Token::Bareword | Token::Dash | Token::Int | Token::QuestionMark
+                        )
+                    {
+                        end = self.tokens.peek_span().end;
+                        self.tokens.advance();
+                    }
+                    if end == span.end {
+                        self.error("expected a value after minus")
+                    } else {
+                        self.create_node(AstNode::String, span.start, end)
+                    }
+                }
+            }
             Token::DoubleQuotedString => self.advance_node(AstNode::String, span),
             Token::SingleQuotedString => self.advance_node(AstNode::String, span),
             Token::RawString => self.advance_node(AstNode::RawString, span),
-            Token::BacktickBareword if self.editing => self.advance_node(AstNode::String, span),
+            Token::BacktickBareword => self.advance_node(AstNode::String, span),
+            Token::Dollar
+                if self.tokens.peek_ahead(1).is_some_and(|(token, next)| {
+                    (token == Token::Dot
+                        || token == Token::Float
+                            && self
+                                .compiler
+                                .get_span_contents_manual(next.start, next.end)
+                                .starts_with(b"."))
+                        && next.start == span.end
+                }) =>
+            {
+                self.tokens.advance();
+                self.tokens.advance();
+                let mut end = self
+                    .tokens
+                    .previous()
+                    .map_or(span.end, |(_, span)| span.end);
+                while self.has_tokens()
+                    && self.tokens.peek_span().start == end
+                    && !matches!(
+                        self.tokens.peek_token(),
+                        Token::Newline
+                            | Token::Comment
+                            | Token::Semicolon
+                            | Token::Comma
+                            | Token::RParen
+                            | Token::RCurly
+                            | Token::RSquare
+                            | Token::Pipe
+                            | Token::StrInterpRParen
+                    )
+                {
+                    end = self.tokens.peek_span().end;
+                    self.tokens.advance();
+                }
+                self.create_node(AstNode::CellPath, span_start, end)
+            }
             Token::Dollar => self.variable(),
             Token::DqStringInterpStart => self.string_interp(Token::DqStrInterpEnd),
             Token::SqStringInterpStart => self.string_interp(Token::SqStrInterpEnd),
+            Token::Bareword if self.quantity_kind(span.start, span.end).is_some() => {
+                self.advance_node(self.quantity_kind(span.start, span.end).unwrap(), span)
+            }
+            Token::Dot | Token::ForwardSlash
+                if matches!(bareword_context, BarewordContext::Call)
+                    && self.tokens.peek_ahead(1).is_some_and(|(next, s)| {
+                        s.start == span.end && next == Token::ForwardSlash
+                    }) =>
+            {
+                self.call(false)
+            }
+            Token::ForwardSlash if matches!(bareword_context, BarewordContext::Call) => {
+                self.call(false)
+            }
             Token::Bareword => match self.compiler.get_span_contents_manual(span.start, span.end) {
-                b"true" => self.advance_node(AstNode::True, span),
-                b"false" => self.advance_node(AstNode::False, span),
-                b"null" => self.advance_node(AstNode::Null, span),
+                b"true" if self.literal_keyword_boundary(span.end) => {
+                    self.advance_node(AstNode::True, span)
+                }
+                b"false" if self.literal_keyword_boundary(span.end) => {
+                    self.advance_node(AstNode::False, span)
+                }
+                b"null" if self.literal_keyword_boundary(span.end) => {
+                    self.advance_node(AstNode::Null, span)
+                }
                 _ => match bareword_context {
                     BarewordContext::String => {
                         let node_id = self.identifier();
@@ -899,23 +1372,17 @@ impl Parser {
         loop {
             if self.is_horizontal_space() {
                 return expr;
-            } else if self.is_dotdot() {
-                // Range
+            } else if self.is_question_mark()
+                && matches!(self.compiler.get_node(expr), AstNode::MemberAccess { .. })
+            {
+                let end = self.tokens.peek_span().end;
                 self.tokens.advance();
-
-                if self.is_horizontal_space() {
-                    // TODO: implement range from
-                    //
-                    // TODO: tweak the garbage location.
-                    self.error("incomplete range");
-                    return expr;
-                } else {
-                    let rhs = self.simple_expression(BarewordContext::String);
-                    let span_end = self.get_span_end(rhs);
-
-                    expr =
-                        self.create_node(AstNode::Range { lhs: expr, rhs }, span_start, span_end);
+                if let AstNode::MemberAccess { field, .. } = *self.compiler.get_node(expr) {
+                    self.compiler.optional_fields.insert(field);
+                    self.compiler.spans[expr.get()].end = end;
                 }
+            } else if self.is_dotdot() {
+                expr = self.range_expression(Some(expr), span_start);
             } else if self.tokens.peek_token() == Token::Float
                 && self
                     .compiler
@@ -981,10 +1448,10 @@ impl Parser {
                         self.error_on_node("missing path name", missing);
                         missing
                     }
-                    _ => self.identifier(),
+                    _ => self.identifier_allow_dash(),
                 };
 
-                let field_or_call = if self.is_lparen() {
+                let field_or_call = if self.is_lparen() && !self.is_horizontal_space() {
                     self.variable()
                 } else {
                     name
@@ -1027,6 +1494,53 @@ impl Parser {
         self.create_node(node, span.start, span.end)
     }
 
+    fn quantity_kind(&self, start: usize, end: usize) -> Option<AstNode> {
+        let source =
+            std::str::from_utf8(self.compiler.get_span_contents_manual(start, end)).ok()?;
+        let (suffix, unit) = crate::ir_generator::literal::quantity_unit(source)?;
+        // A shell word ending in a unit remains a word unless its prefix is a number.
+        source[..suffix].replace('_', "").parse::<f64>().ok()?;
+        Some(if matches!(unit, nu_protocol::Unit::Filesize(_)) {
+            AstNode::Filesize
+        } else {
+            AstNode::Duration
+        })
+    }
+
+    fn number_literal(&mut self, kind: AstNode, span: Span) -> NodeId {
+        self.tokens.advance();
+        let (token, unit) = self.tokens.peek();
+        if token == Token::Bareword && unit.start == span.end {
+            let name = self.compiler.get_span_contents_manual(span.start, unit.end);
+            if let Ok(name) = std::str::from_utf8(name)
+                && let Some((_, unit_kind)) = crate::ir_generator::literal::quantity_unit(name)
+            {
+                self.tokens.advance();
+                return self.create_node(
+                    if matches!(unit_kind, nu_protocol::Unit::Filesize(_)) {
+                        AstNode::Filesize
+                    } else {
+                        AstNode::Duration
+                    },
+                    span.start,
+                    unit.end,
+                );
+            }
+        }
+        self.create_node(kind, span.start, span.end)
+    }
+
+    fn binary_literal(&mut self) -> NodeId {
+        let start = self.tokens.peek_span().start;
+        self.tokens.advance();
+        while self.has_tokens() && !self.is_rsquare() {
+            self.tokens.advance();
+        }
+        let end = self.tokens.peek_span().end;
+        self.rsquare();
+        self.create_node(AstNode::Binary, start, end)
+    }
+
     pub fn string_interp(&mut self, end_token: Token) -> NodeId {
         let mut parts = vec![];
         let mut chunks = vec![];
@@ -1046,12 +1560,8 @@ impl Parser {
                     if other == end_token {
                         self.tokens.advance();
                         break;
-                    } else if self.editing {
-                        parts.push(self.error("unexpected token in string interpolation"));
                     } else {
-                        panic!(
-                            "Should be StringInterpChunk or StringInterpLParen, got `{other:?}` there may be error during lexing"
-                        )
+                        parts.push(self.error("unexpected token in string interpolation"));
                     }
                 }
             }
@@ -1109,12 +1619,21 @@ impl Parser {
     fn call_name(&mut self) -> Vec<NodeId> {
         let mut parts = Vec::new();
         loop {
-            let part = if self.is_name() {
+            let part = if self.is_name()
+                || matches!(
+                    self.tokens.peek_token(),
+                    Token::Dot | Token::DotDot | Token::ForwardSlash
+                ) {
                 // Bare call words can later be either multiword command names
                 // or positional values. Keep each shell word intact, including
                 // path punctuation and numeric suffixes, until resolution.
                 let word = self.argument();
-                self.compiler.ast_nodes[word.get()] = AstNode::Name;
+                if matches!(
+                    self.compiler.get_node(word),
+                    AstNode::String | AstNode::Name
+                ) {
+                    self.compiler.ast_nodes[word.get()] = AstNode::Name;
+                }
                 word
             } else {
                 self.identifier_allow_dash()
@@ -1127,12 +1646,22 @@ impl Parser {
         parts
     }
 
+    fn literal_keyword_boundary(&self, end: usize) -> bool {
+        !self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+            span.start == end && matches!(token, Token::Dash | Token::ForwardSlash)
+        })
+    }
+
     // In nushell, a call can be external call or internal call
     // But during parsing stage, it's impossible to distinguish them
     // so we just parse them as a call, and let the resolver to decide which one it is.
     pub fn call(&mut self, as_alias: bool) -> NodeId {
         let _span = span!();
         let span_start = self.position();
+        let force_builtin = self.tokens.peek_token() == Token::Percent;
+        if force_builtin {
+            self.tokens.advance();
+        }
         let has_caret = if self.is_caret() {
             self.tokens.advance();
             true
@@ -1165,20 +1694,24 @@ impl Parser {
         };
 
         // Arguments.
-        while self.has_tokens()
-            && !self.is_newline()
-            && !self.is_semicolon()
-            && !self.is_rcurly()
-            && !self.is_rsquare()
-            && !self.is_rparen()
-            && !self.is_pipelike()
-            && !self.is_redirection()
-            && !(self.editing && self.is_comment())
-            && !matches!(
-                self.tokens.peek_token(),
-                Token::StrInterpRParen | Token::DqStrInterpEnd | Token::SqStrInterpEnd
-            )
-        {
+        loop {
+            self.skip_soft_trivia();
+            if !self.has_tokens()
+                || self.is_newline()
+                || self.is_semicolon()
+                || self.is_rcurly()
+                || self.is_rsquare()
+                || self.is_rparen()
+                || self.is_pipelike()
+                || self.is_redirection()
+                || self.is_comment()
+                || matches!(
+                    self.tokens.peek_token(),
+                    Token::StrInterpRParen | Token::DqStrInterpEnd | Token::SqStrInterpEnd
+                )
+            {
+                break;
+            }
             parts.push(self.argument());
         }
 
@@ -1187,6 +1720,9 @@ impl Parser {
         self.compiler
             .calls
             .push(Call::new(parts, has_caret, as_alias));
+        if let Some(call) = self.compiler.calls.last_mut() {
+            call.force_builtin = force_builtin;
+        }
         self.create_node(
             AstNode::Call(CallId::new(self.compiler.calls.len() - 1)),
             span_start,
@@ -1202,23 +1738,36 @@ impl Parser {
         match self.tokens.peek_token() {
             Token::DotDotDot => self.spread(),
             Token::DashDash => self.flag_long(),
-            Token::Dash => self.short_flag(),
+            Token::Dash => {
+                let end = self.tokens.peek_span().end;
+                if self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                    span.start == end && matches!(token, Token::Int | Token::Float)
+                }) {
+                    self.simple_expression(BarewordContext::String)
+                } else {
+                    self.short_flag()
+                }
+            }
             // A bare filename or glob is one string argument, even when the
             // lexer splits its punctuation into separate tokens.
             Token::Bareword
             | Token::ForwardSlash
+            | Token::ForwardSlashForwardSlash
             | Token::Dot
             | Token::DotDot
             | Token::Asterisk
+            | Token::AsteriskAsterisk
             | Token::QuestionMark => {
+                let saved = self.tokens.pos();
                 let start = self.tokens.peek_span().start;
                 let mut end = self.tokens.peek_span().end;
-                let mut lookahead = self.tokens.clone();
-                lookahead.advance();
-                while lookahead.peek_token() != Token::Eof
-                    && lookahead.peek_span().start == end
+                let first = self.tokens.peek_token();
+                let first_end = end;
+                self.tokens.advance();
+                while self.tokens.peek_token() != Token::Eof
+                    && self.tokens.peek_span().start == end
                     && !matches!(
-                        lookahead.peek_token(),
+                        self.tokens.peek_token(),
                         Token::Newline
                             | Token::Semicolon
                             | Token::RParen
@@ -1243,19 +1792,173 @@ impl Parser {
                             | Token::OutErrGreaterGreaterThan
                     )
                 {
-                    end = lookahead.peek_span().end;
-                    lookahead.advance();
+                    end = self.tokens.peek_span().end;
+                    self.tokens.advance();
                 }
-                if end == self.tokens.peek_span().end && self.tokens.peek_token() == Token::Bareword
-                {
+                if end == first_end && first == Token::Bareword {
+                    self.tokens.set_pos(saved);
                     self.simple_expression(BarewordContext::String)
                 } else {
-                    self.tokens = lookahead;
                     self.create_node(AstNode::String, start, end)
                 }
             }
+            _ if self.is_bare_string_word() => self.bare_string_word(false),
             _ => self.simple_expression(BarewordContext::String),
         }
+    }
+
+    fn is_bare_string_word(&self) -> bool {
+        match self.tokens.peek_token() {
+            Token::Bareword
+            | Token::ForwardSlash
+            | Token::ForwardSlashForwardSlash
+            | Token::Dot
+            | Token::Asterisk
+            | Token::AsteriskAsterisk
+            | Token::QuestionMark
+            | Token::Equals
+            | Token::EqualsEquals
+            | Token::ExclamationEquals
+            | Token::EqualsTilde
+            | Token::ExclamationTilde
+            | Token::Plus
+            | Token::PlusEquals
+            | Token::PlusPlus
+            | Token::PlusPlusEquals
+            | Token::DashEquals
+            | Token::AsteriskEquals
+            | Token::ForwardSlashEquals
+            | Token::LessThan
+            | Token::LessThanEqual
+            | Token::GreaterThan
+            | Token::GreaterThanEqual
+            | Token::Exclamation
+            | Token::DashDash => true,
+            Token::Dash => {
+                let end = self.tokens.peek_span().end;
+                !self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                    span.start == end
+                        && (matches!(token, Token::Int | Token::Float)
+                            || token == Token::Bareword
+                                && self.quantity_kind(span.start, span.end).is_some())
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Records and lists contain shell words, not command flags or arithmetic.
+    /// Keep adjacent punctuation in one string while preserving delimiters and
+    /// the special true/false/null values in value position.
+    fn bare_string_word(&mut self, key: bool) -> NodeId {
+        let first = self.tokens.peek();
+        let saved = self.tokens.pos();
+        let start = first.1.start;
+        let mut end = first.1.end;
+        self.tokens.advance();
+        while self.tokens.peek_token() != Token::Eof
+            && self.tokens.peek_span().start == end
+            && !matches!(
+                self.tokens.peek_token(),
+                Token::Newline
+                    | Token::Comment
+                    | Token::Semicolon
+                    | Token::Comma
+                    | Token::LParen
+                    | Token::RParen
+                    | Token::LCurly
+                    | Token::RCurly
+                    | Token::LSquare
+                    | Token::RSquare
+                    | Token::Pipe
+                    | Token::ErrGreaterThanPipe
+                    | Token::OutErrGreaterThanPipe
+                    | Token::StrInterpLParen
+                    | Token::StrInterpRParen
+                    | Token::DqStrInterpEnd
+                    | Token::SqStrInterpEnd
+            )
+            && !(key && self.tokens.peek_token() == Token::Colon)
+        {
+            end = self.tokens.peek_span().end;
+            self.tokens.advance();
+        }
+        if !key && self.tokens.peek_token() == Token::LParen && self.tokens.peek_span().start == end
+        {
+            let first = self.create_node(AstNode::String, start, end);
+            self.bareword_interpolation(first, start)
+        } else if !key && first.0 == Token::Bareword && end == first.1.end {
+            self.tokens.set_pos(saved);
+            self.simple_expression(BarewordContext::String)
+        } else {
+            self.create_node(AstNode::String, start, end)
+        }
+    }
+
+    /// Unquoted words can interpolate adjacent parenthesized expressions in
+    /// collection values, e.g. `[prefix(1)suffix]`.
+    fn bareword_interpolation(&mut self, first: NodeId, start: usize) -> NodeId {
+        let mut parts = vec![first];
+        let mut chunks = vec![first];
+        let mut end = self.get_span_end(first);
+        loop {
+            if self.tokens.peek_token() == Token::LParen && self.tokens.peek_span().start == end {
+                let open = self.tokens.peek_span();
+                self.tokens.advance();
+                let nodes = self.statement_sequence(BlockContext::Parentheses);
+                end = self.tokens.peek_span().end;
+                self.rparen();
+                let part = if nodes.len() == 1 {
+                    nodes[0]
+                } else {
+                    self.compiler.blocks.push(Block::new(nodes));
+                    self.create_node(
+                        AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                        open.start,
+                        end,
+                    )
+                };
+                parts.push(part);
+            } else if self.has_tokens()
+                && self.tokens.peek_span().start == end
+                && self.is_bare_string_word()
+            {
+                let chunk_start = end;
+                while self.has_tokens()
+                    && self.tokens.peek_span().start == end
+                    && !matches!(
+                        self.tokens.peek_token(),
+                        Token::Newline
+                            | Token::Comment
+                            | Token::Comma
+                            | Token::Semicolon
+                            | Token::LParen
+                            | Token::RParen
+                            | Token::LCurly
+                            | Token::RCurly
+                            | Token::LSquare
+                            | Token::RSquare
+                            | Token::Pipe
+                    )
+                {
+                    end = self.tokens.peek_span().end;
+                    self.tokens.advance();
+                }
+                let chunk = self.create_node(AstNode::String, chunk_start, end);
+                parts.push(chunk);
+                chunks.push(chunk);
+            } else {
+                break;
+            }
+        }
+        self.compiler
+            .string_interps
+            .push(StringInterp::new(parts, chunks));
+        self.create_node(
+            AstNode::StringInterp(StringInterpId::new(self.compiler.string_interps.len() - 1)),
+            start,
+            end,
+        )
     }
 
     fn spread(&mut self) -> NodeId {
@@ -1317,7 +2020,12 @@ impl Parser {
             return self.error("Expect dash(-)");
         }
         self.tokens.advance();
-        let flag_name = self.identifier();
+        let flag_name = if self.is_question_mark() {
+            let span = self.tokens.peek_span();
+            self.advance_node(AstNode::Name, span)
+        } else {
+            self.identifier()
+        };
         let span_end = self.compiler.get_span(flag_name).end;
         let result = if self.compiler.get_span_contents(flag_name).len() > 1 {
             self.create_node(AstNode::FlagShortGroup(flag_name), span_start, span_end)
@@ -1374,7 +2082,7 @@ impl Parser {
                 span_end = self.position();
                 self.tokens.advance();
                 break;
-            } else if self.is_comma() || self.is_newline() {
+            } else if self.is_comma() || self.is_newline() || self.is_comment() {
                 // TODO: should we disallow `[,,,]`?
                 self.tokens.advance();
             } else if self.is_semicolon() {
@@ -1396,6 +2104,8 @@ impl Parser {
                 is_table = true;
             } else if self.is_dotdotdot() {
                 items.push(self.spread());
+            } else if self.is_bare_string_word() {
+                items.push(self.bare_string_word(false));
             } else if self.is_simple_expression() {
                 items.push(self.simple_expression(BarewordContext::String));
             } else {
@@ -1469,17 +2179,24 @@ impl Parser {
         let mut items = vec![];
 
         self.lcurly();
-        self.skip_newlines();
+        self.skip_trivia();
 
         // The lexer groups an empty parameter list into one || token.
         if self.tokens.peek_token() == Token::PipePipe {
+            let pipes = self.tokens.peek_span();
             self.tokens.advance();
+            self.compiler.params.push(Params { nodes: vec![] });
+            let params = self.create_node(
+                AstNode::Params(ParamsId::new(self.compiler.params.len() - 1)),
+                pipes.start,
+                pipes.end,
+            );
             let block = self.block(BlockContext::Closure);
             self.rcurly();
             let end = self.position();
             return self.create_node(
                 AstNode::Closure {
-                    params: None,
+                    params: Some(params),
                     block,
                 },
                 span_start,
@@ -1499,21 +2216,29 @@ impl Parser {
 
         let rollback_point = self.get_rollback_point();
         loop {
-            self.skip_newlines();
+            self.skip_trivia();
             if self.is_rcurly() {
                 self.rcurly();
                 span_end = self.position();
                 break;
             }
-            let key = self.simple_expression(BarewordContext::String);
-            self.skip_newlines();
+            let key = if self.is_bare_string_word() {
+                self.bare_string_word(true)
+            } else {
+                self.simple_expression(BarewordContext::String)
+            };
+            self.skip_trivia();
             if first_pass && !self.is_colon() {
                 is_closure = true;
                 break;
             }
             self.colon();
-            self.skip_newlines();
-            let val = self.simple_expression(BarewordContext::String);
+            self.skip_trivia();
+            let val = if self.is_bare_string_word() {
+                self.bare_string_word(false)
+            } else {
+                self.simple_expression(BarewordContext::String)
+            };
             items.push((key, val));
             first_pass = false;
 
@@ -1555,6 +2280,12 @@ impl Parser {
     }
 
     pub fn operator(&mut self) -> NodeId {
+        if let Some((operator, count, span)) = self.word_operator() {
+            for _ in 0..count {
+                self.tokens.advance();
+            }
+            return self.create_node(operator, span.start, span.end);
+        }
         let (token, span) = self.tokens.peek();
 
         match token {
@@ -1645,7 +2376,12 @@ impl Parser {
             }
             return self.error("expected: name");
         };
-        while self.has_tokens() && (self.is_name() || self.is_dash()) && !self.is_newline() {
+        while self.has_tokens()
+            && matches!(
+                self.tokens.peek_token(),
+                Token::Bareword | Token::Dash | Token::DashDash | Token::Int
+            )
+        {
             span_end = self.tokens.peek_span().end;
             self.tokens.advance();
             let next_span = self.tokens.peek_span();
@@ -1662,6 +2398,64 @@ impl Parser {
         self.tokens.peek_token() != Token::Eof
     }
 
+    /// Lists in patterns have rest bindings, unlike ordinary value lists.
+    fn match_pattern_expression(&mut self) -> NodeId {
+        if self.tokens.peek_token() != Token::LSquare {
+            return self.simple_expression(BarewordContext::String);
+        }
+        let start = self.tokens.peek_span().start;
+        self.tokens.advance();
+        let mut items = vec![];
+        let mut has_rest = false;
+        while self.has_tokens() && !self.is_rsquare() {
+            if self.is_comma() || self.is_newline() || self.is_comment() {
+                self.tokens.advance();
+                continue;
+            }
+            let rest = self.is_dotdot()
+                && self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                    span.start > self.tokens.peek_span().end
+                        || matches!(
+                            token,
+                            Token::Dollar
+                                | Token::RSquare
+                                | Token::Comma
+                                | Token::Newline
+                                | Token::Comment
+                        )
+                });
+            let item = if rest {
+                let span = self.tokens.peek_span();
+                self.tokens.advance();
+                let variable = if self.is_dollar() && self.tokens.peek_span().start == span.end {
+                    Some(self.variable())
+                } else {
+                    None
+                };
+                let end = variable.map_or(span.end, |node| self.get_span_end(node));
+                let node = self.create_node(AstNode::RestPattern(variable), span.start, end);
+                if has_rest {
+                    self.error_on_node("Only one rest pattern is allowed per list", node);
+                }
+                has_rest = true;
+                node
+            } else if self.is_bare_string_word() {
+                self.bare_string_word(false)
+            } else {
+                self.match_pattern_expression()
+            };
+            items.push(item);
+        }
+        let end = self.tokens.peek_span().end;
+        self.rsquare();
+        self.compiler.lists.push(List::new(items));
+        self.create_node(
+            AstNode::List(ListId::new(self.compiler.lists.len() - 1)),
+            start,
+            end,
+        )
+    }
+
     pub fn match_expression(&mut self) -> NodeId {
         let _span = span!();
         let span_start = self.position();
@@ -1671,6 +2465,7 @@ impl Parser {
         let target = self.simple_expression(BarewordContext::String);
 
         let mut match_arms = vec![];
+        let mut guards = vec![];
 
         if !self.is_lcurly() {
             return self.error("expected left curly brace '{'");
@@ -1679,13 +2474,23 @@ impl Parser {
         self.lcurly();
 
         loop {
+            self.skip_trivia();
             if self.is_rcurly() {
                 span_end = self.position() + 1;
                 self.rcurly();
                 break;
             } else if self.is_simple_expression() {
-                let pattern = self.simple_expression(BarewordContext::String);
+                let pattern = self.match_pattern_expression();
 
+                self.skip_trivia();
+                let guard = if self.is_keyword(b"if") {
+                    self.tokens.advance();
+                    Some(self.expression())
+                } else {
+                    None
+                };
+
+                self.skip_trivia();
                 if !self.is_thick_arrow() {
                     return self.error("expected thick arrow (=>) between match cases");
                 }
@@ -1706,6 +2511,7 @@ impl Parser {
                 }
 
                 match_arms.push((pattern, pattern_result));
+                guards.push(guard);
             } else if self.is_newline() {
                 self.tokens.advance();
             } else {
@@ -1713,7 +2519,9 @@ impl Parser {
             }
         }
 
-        self.compiler.matches.push(Match::new(target, match_arms));
+        let mut matched = Match::new(target, match_arms);
+        matched.guards = guards;
+        self.compiler.matches.push(matched);
         self.create_node(
             AstNode::Match(MatchId::new(self.compiler.matches.len() - 1)),
             span_start,
@@ -1738,12 +2546,10 @@ impl Parser {
             self.tokens.advance();
             self.skip_newlines();
 
-            let block = if self.is_keyword(b"if") {
-                self.if_expression()
-            } else if self.is_keyword(b"match") {
-                self.match_expression()
-            } else {
+            let block = if self.is_lcurly() {
                 self.block(BlockContext::Curlies)
+            } else {
+                self.expression()
             };
             span_end = self.get_span_end(block);
             Some(block)
@@ -1778,9 +2584,16 @@ impl Parser {
             self.tokens.advance();
             self.skip_newlines();
 
-            let block = self.block(BlockContext::Curlies);
+            let explicit = self
+                .tokens
+                .peek_ahead(1)
+                .is_some_and(|(token, _)| matches!(token, Token::Pipe | Token::PipePipe));
+            let block = if explicit {
+                self.record_or_closure()
+            } else {
+                self.block(BlockContext::Curlies)
+            };
             span_end = self.get_span_end(block);
-
             Some(block)
         } else {
             None
@@ -1843,7 +2656,7 @@ impl Parser {
                     }
                 }
 
-                if self.is_comma() {
+                if self.is_comma() || self.is_newline() || self.is_comment() {
                     self.tokens.advance();
                     continue;
                 }
@@ -1858,7 +2671,7 @@ impl Parser {
                 {
                     // reset parameter
                     self.tokens.advance();
-                    (self.identifier(), None)
+                    (self.identifier_allow_dash(), None)
                 } else if is_flag_param && matches!(params_context, ParamsContext::Squares) {
                     // flag_parameter.
                     let start = self.position();
@@ -1876,7 +2689,10 @@ impl Parser {
                     }
                 } else {
                     // positional parameter
-                    let result = (self.identifier(), None);
+                    if self.is_dollar() {
+                        self.tokens.advance();
+                    }
+                    let result = (self.identifier_allow_dash(), None);
                     if self.is_question_mark() {
                         self.tokens.advance();
                         is_pos_param_optional = true;
@@ -1997,7 +2813,7 @@ impl Parser {
                 break;
             }
 
-            if self.is_comma() {
+            if self.is_comma() || self.is_newline() || self.is_comment() {
                 self.tokens.advance();
                 continue;
             }
@@ -2030,7 +2846,7 @@ impl Parser {
                     break;
                 }
 
-                if self.is_comma() {
+                if self.is_comma() || self.is_newline() || self.is_comment() {
                     self.tokens.advance();
                     continue;
                 }
@@ -2055,12 +2871,21 @@ impl Parser {
     pub fn typename(&mut self) -> NodeId {
         let _span = span!();
         if let (Token::Bareword, span) = self.tokens.peek() {
-            let name = self.identifier();
+            let name = self.identifier_allow_dash();
             let name_text = self.compiler.get_span_contents(name);
 
             if name_text == b"record" || name_text == b"table" {
                 let is_record = name_text == b"record";
-                let fields = self.signature_params(ParamsContext::Angles);
+                let fields = if self.is_less_than() {
+                    self.signature_params(ParamsContext::Angles)
+                } else {
+                    self.compiler.params.push(Params::new(vec![]));
+                    self.create_node(
+                        AstNode::Params(ParamsId::new(self.compiler.params.len() - 1)),
+                        span.end,
+                        span.end,
+                    )
+                };
                 let optional = if self.is_question_mark() {
                     // We have an optional type
                     self.tokens.advance();
@@ -2116,7 +2941,9 @@ impl Parser {
         let span_start = self.position();
 
         let in_ty = self.typename();
+        self.skip_trivia();
         self.thin_arrow();
+        self.skip_trivia();
         let out_ty = self.typename();
 
         let span_end = self.position();
@@ -2126,6 +2953,7 @@ impl Parser {
     pub fn in_out_types(&mut self) -> NodeId {
         let _span = span!();
         self.colon();
+        self.skip_trivia();
 
         if self.is_lsquare() {
             let span_start = self.position();
@@ -2138,7 +2966,7 @@ impl Parser {
                     break;
                 }
 
-                if self.is_comma() {
+                if self.is_comma() || self.is_newline() || self.is_comment() {
                     self.tokens.advance();
                     continue;
                 }
@@ -2255,7 +3083,7 @@ impl Parser {
         self.keyword(b"extern");
 
         let name = match self.tokens.peek() {
-            (Token::Bareword, span) => self.advance_node(AstNode::Name, span),
+            (Token::Bareword, _) => self.identifier_allow_dash(),
             (Token::DoubleQuotedString | Token::SingleQuotedString, span) => {
                 self.advance_node(AstNode::String, span)
             }
@@ -2305,6 +3133,37 @@ impl Parser {
         )
     }
 
+    pub fn const_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+
+        self.keyword(b"const");
+
+        let variable_name = self.variable_decl();
+
+        let ty = if self.is_colon() {
+            self.colon();
+            Some(self.typename())
+        } else {
+            None
+        };
+
+        self.equals();
+
+        let initializer = self.pipeline_or_expression();
+        let span_end = self.get_span_end(initializer);
+
+        self.create_node(
+            AstNode::Const {
+                variable_name,
+                ty,
+                initializer,
+            },
+            span_start,
+            span_end,
+        )
+    }
+
     // TODO: Deduplicate code between let/mut/const assignments
     pub fn mut_decl(&mut self) -> NodeId {
         let _span = span!();
@@ -2340,6 +3199,238 @@ impl Parser {
             span_start,
             span_end,
         )
+    }
+
+    pub fn type_alias_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"type");
+
+        let name = self.identifier_allow_dash();
+        self.equals();
+        let ty = self.typename();
+        let span_end = self.get_span_end(ty);
+
+        self.create_node(AstNode::TypeAlias { name, ty }, span_start, span_end)
+    }
+
+    pub fn module_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"module");
+
+        let name = match self.tokens.peek() {
+            (Token::Bareword, _) => self.identifier_allow_dash(),
+            (Token::DoubleQuotedString | Token::SingleQuotedString, span) => {
+                self.advance_node(AstNode::String, span)
+            }
+            _ => return self.error("expected module name"),
+        };
+        let block = self.block(BlockContext::Curlies);
+        let span_end = self.get_span_end(block);
+
+        self.create_node(AstNode::Module { name, block }, span_start, span_end)
+    }
+
+    pub fn use_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"use");
+
+        let module = self.argument();
+        let members = if self.is_lsquare() {
+            Some(self.list_or_table())
+        } else {
+            let mut items = vec![];
+            while self.has_tokens()
+                && !self.is_newline()
+                && !self.is_semicolon()
+                && !self.is_rcurly()
+                && !self.is_rparen()
+                && !self.is_pipelike()
+                && !self.is_redirection()
+            {
+                items.push(self.argument());
+            }
+            if items.is_empty() {
+                None
+            } else {
+                let span_start = self.compiler.get_span(items[0]).start;
+                let span_end = self.get_span_end(*items.last().unwrap());
+                self.compiler.lists.push(List::new(items));
+                Some(self.create_node(
+                    AstNode::List(ListId::new(self.compiler.lists.len() - 1)),
+                    span_start,
+                    span_end,
+                ))
+            }
+        };
+
+        let span_end = members
+            .map(|node| self.get_span_end(node))
+            .unwrap_or_else(|| self.get_span_end(module));
+        self.create_node(AstNode::Use { module, members }, span_start, span_end)
+    }
+
+    pub fn export_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"export");
+
+        let inner = if self.is_keyword(b"def") {
+            let declaration_start = self.position();
+            self.def_decl(None, declaration_start)
+        } else if self.is_keyword(b"extern") {
+            self.extern_decl()
+        } else if self.is_keyword(b"alias") {
+            self.alias_decl()
+        } else if self.is_keyword(b"const") {
+            self.const_decl()
+        } else if self.is_keyword(b"module") {
+            self.module_decl()
+        } else if self.is_keyword(b"type") {
+            self.type_alias_decl()
+        } else if self.is_keyword(b"use") {
+            self.use_decl()
+        } else {
+            return self.error("expected declaration after `export`");
+        };
+        let span_end = self.get_span_end(inner);
+        self.create_node(AstNode::Export { inner }, span_start, span_end)
+    }
+
+    pub fn hide_decl(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"hide");
+        let mut items = vec![];
+        while self.has_tokens()
+            && !self.is_newline()
+            && !self.is_semicolon()
+            && !self.is_rcurly()
+            && !self.is_rparen()
+            && !self.is_pipelike()
+            && !self.is_redirection()
+        {
+            items.push(self.argument());
+        }
+        if items.is_empty() {
+            return self.error("expected name after `hide`");
+        }
+        let list_start = self.compiler.get_span(items[0]).start;
+        let list_end = self.get_span_end(*items.last().unwrap());
+        self.compiler.lists.push(List::new(items));
+        let names = self.create_node(
+            AstNode::List(ListId::new(self.compiler.lists.len() - 1)),
+            list_start,
+            list_end,
+        );
+        self.create_node(AstNode::Hide { names }, span_start, list_end)
+    }
+
+    pub fn where_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        let call = self.call(false);
+        let span_end = self.get_span_end(call);
+        self.create_node(AstNode::Where { call }, span_start, span_end)
+    }
+
+    pub fn run_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        let call = self.call(false);
+        let span_end = self.get_span_end(call);
+        self.create_node(AstNode::Run { call }, span_start, span_end)
+    }
+
+    pub fn source_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        let call = self.call(false);
+        let span_end = self.get_span_end(call);
+        self.create_node(AstNode::Source { call }, span_start, span_end)
+    }
+
+    pub fn source_env_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        let call = self.call(false);
+        let span_end = self.get_span_end(call);
+        self.create_node(AstNode::SourceEnv { call }, span_start, span_end)
+    }
+
+    pub fn export_env_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        // The compound keyword was checked as a whole by the caller.
+        self.tokens.advance();
+        if !self.is_dash() {
+            return self.error("expected `export-env`");
+        }
+        self.tokens.advance();
+        self.keyword(b"env");
+        let block = self.block(BlockContext::Curlies);
+        let span_end = self.get_span_end(block);
+        self.create_node(AstNode::ExportEnv { block }, span_start, span_end)
+    }
+
+    pub fn overlay_expression(&mut self) -> NodeId {
+        let _span = span!();
+        let span_start = self.position();
+        self.keyword(b"overlay");
+        if self.is_keyword(b"new") {
+            self.keyword(b"new");
+            let name = self.identifier_allow_dash();
+            let span_end = self.get_span_end(name);
+            return self.create_node(AstNode::OverlayNew { name }, span_start, span_end);
+        }
+        if self.is_keyword(b"hide") {
+            self.keyword(b"hide");
+            let name = self.identifier_allow_dash();
+            let span_end = self.get_span_end(name);
+            return self.create_node(AstNode::OverlayHide { name }, span_start, span_end);
+        }
+        if self.is_keyword(b"use") {
+            self.keyword(b"use");
+            let module = self.argument();
+            let members = if self.is_lsquare() {
+                Some(self.list_or_table())
+            } else {
+                let mut items = vec![];
+                while self.has_tokens()
+                    && !self.is_newline()
+                    && !self.is_semicolon()
+                    && !self.is_rcurly()
+                    && !self.is_rparen()
+                    && !self.is_pipelike()
+                    && !self.is_redirection()
+                {
+                    items.push(self.argument());
+                }
+                if items.is_empty() {
+                    None
+                } else {
+                    let member_start = self.compiler.get_span(items[0]).start;
+                    let member_end = self.get_span_end(*items.last().unwrap());
+                    self.compiler.lists.push(List::new(items));
+                    Some(self.create_node(
+                        AstNode::List(ListId::new(self.compiler.lists.len() - 1)),
+                        member_start,
+                        member_end,
+                    ))
+                }
+            };
+            let span_end = members
+                .map(|node| self.get_span_end(node))
+                .unwrap_or_else(|| self.get_span_end(module));
+            return self.create_node(
+                AstNode::OverlayUse { module, members },
+                span_start,
+                span_end,
+            );
+        }
+        self.error("expected `overlay new` or `overlay use`")
     }
 
     pub fn keyword(&mut self, keyword: &[u8]) {
@@ -2379,6 +3470,11 @@ impl Parser {
     pub fn statement_sequence(&mut self, context: BlockContext) -> Vec<NodeId> {
         let mut code_body = vec![];
         let mut closed = false;
+        let outer_soft_newlines = self.soft_newlines;
+        self.soft_newlines = matches!(
+            context,
+            BlockContext::Parentheses | BlockContext::Interpolation
+        );
 
         if let BlockContext::Curlies = context {
             self.lcurly();
@@ -2401,7 +3497,7 @@ impl Parser {
             } else {
                 let before = self.tokens.pos();
                 self.statement(&mut code_body);
-                if self.editing && self.tokens.pos() == before && self.has_tokens() {
+                if self.tokens.pos() == before && self.has_tokens() {
                     code_body.push(self.error("unexpected token in block"));
                 }
             }
@@ -2409,6 +3505,7 @@ impl Parser {
         if self.editing && context == BlockContext::Curlies && !closed && self.is_eof() {
             self.error("expected: right bracket '}'");
         }
+        self.soft_newlines = outer_soft_newlines;
         code_body
     }
 
@@ -2438,10 +3535,24 @@ impl Parser {
             }
 
             if !has_attribute_parse_error {
+                let exported = self.is_keyword(b"export");
+                if exported {
+                    self.tokens.advance();
+                }
                 if self.is_keyword(b"def") {
                     self.compiler.attributes.push(Attributes::new(attributes));
                     let attributes_id = AttributeId::new(self.compiler.attributes.len() - 1);
-                    code_body.push(self.def_decl(Some(attributes_id), declaration_start));
+                    let declaration = self.def_decl(Some(attributes_id), declaration_start);
+                    if exported {
+                        let end = self.get_span_end(declaration);
+                        code_body.push(self.create_node(
+                            AstNode::Export { inner: declaration },
+                            declaration_start,
+                            end,
+                        ));
+                    } else {
+                        code_body.push(declaration);
+                    }
                 } else {
                     let node_id =
                         self.error("attribute prefix must be followed by a `def` declaration");
@@ -2453,8 +3564,27 @@ impl Parser {
             code_body.push(self.def_decl(None, declaration_start));
         } else if self.is_keyword(b"let") {
             code_body.push(self.let_decl());
+        } else if self.is_keyword(b"const") {
+            code_body.push(self.const_decl());
         } else if self.is_keyword(b"mut") {
             code_body.push(self.mut_decl());
+        } else if self.is_keyword(b"type") {
+            code_body.push(self.type_alias_decl());
+        } else if self.is_keyword(b"module") {
+            code_body.push(self.module_decl());
+        } else if self.is_keyword(b"use") {
+            code_body.push(self.use_decl());
+        } else if self.is_export_env_keyword() {
+            code_body.push(self.export_env_expression());
+        } else if self.is_keyword(b"export") {
+            code_body.push(self.export_decl());
+        // `hide-env` is a separate builtin command. The lexer keeps its dash as
+        // a separate token, so require a word boundary before treating `hide`
+        // as the parser keyword.
+        } else if self.is_hide_keyword() {
+            code_body.push(self.hide_decl());
+        } else if self.is_keyword(b"overlay") {
+            code_body.push(self.overlay_expression());
         } else if self.is_keyword(b"while") {
             code_body.push(self.while_statement());
         } else if self.is_flow_statement() {
@@ -2597,7 +3727,7 @@ impl Parser {
         let new_name = if self.is_string() {
             self.string()
         } else {
-            self.identifier()
+            self.identifier_allow_dash()
         };
         self.equals();
         let call = self.call(true);
@@ -2612,7 +3742,46 @@ impl Parser {
         )
     }
 
+    fn word_operator(&self) -> Option<(AstNode, usize, Span)> {
+        if self.tokens.peek_token() != Token::Bareword {
+            return None;
+        }
+        let start = self.tokens.peek_span().start;
+        let mut end = self.tokens.peek_span().end;
+        let mut count = 1;
+        while let Some((token, span)) = self.tokens.peek_ahead(count) {
+            if span.start != end || !matches!(token, Token::Bareword | Token::Dash) {
+                break;
+            }
+            end = span.end;
+            count += 1;
+        }
+        let operator = match self.compiler.get_span_contents_manual(start, end) {
+            b"mod" => AstNode::Modulo,
+            b"like" => AstNode::RegexMatch,
+            b"not-like" => AstNode::NotRegexMatch,
+            b"in" => AstNode::In,
+            b"not-in" => AstNode::NotIn,
+            b"has" => AstNode::Has,
+            b"not-has" => AstNode::NotHas,
+            b"starts-with" => AstNode::StartsWith,
+            b"not-starts-with" => AstNode::NotStartsWith,
+            b"ends-with" => AstNode::EndsWith,
+            b"not-ends-with" => AstNode::NotEndsWith,
+            b"older-than" => AstNode::OlderThan,
+            b"newer-than" => AstNode::NewerThan,
+            b"and" => AstNode::And,
+            b"or" => AstNode::Or,
+            b"xor" => AstNode::Xor,
+            _ => return None,
+        };
+        Some((operator, count, Span::new(start, end)))
+    }
+
     pub fn is_operator(&mut self) -> bool {
+        if self.word_operator().is_some() {
+            return true;
+        }
         let (token, span) = self.tokens.peek();
 
         match token {
@@ -2663,6 +3832,76 @@ impl Parser {
 
     pub fn is_dash(&self) -> bool {
         self.tokens.peek_token() == Token::Dash
+    }
+
+    pub fn is_hide_keyword(&self) -> bool {
+        if !matches!(self.tokens.peek_token(), Token::Bareword) {
+            return false;
+        }
+        let span = self.tokens.peek_span();
+        if self.compiler.get_span_contents_manual(span.start, span.end) != b"hide" {
+            return false;
+        }
+        self.tokens
+            .peek_ahead(1)
+            .is_none_or(|(token, _)| token != Token::Dash)
+    }
+
+    /// `source-env` is lexed as `source`, `-`, `env`; recognize the compound
+    /// parser keyword without mistaking ordinary `source-*` commands for it.
+    pub fn is_source_env_keyword(&self) -> bool {
+        if !matches!(self.tokens.peek_token(), Token::Bareword) {
+            return false;
+        }
+        let first = self.tokens.peek_span();
+        if self
+            .compiler
+            .get_span_contents_manual(first.start, first.end)
+            != b"source"
+        {
+            return false;
+        }
+        let Some((Token::Dash, dash)) = self.tokens.peek_ahead(1) else {
+            return false;
+        };
+        let Some((Token::Bareword, last)) = self.tokens.peek_ahead(2) else {
+            return false;
+        };
+        last.start == dash.end
+            && dash.start == first.end
+            && self.compiler.get_span_contents_manual(last.start, last.end) == b"env"
+            && self.compiler.source.get(last.end).is_none_or(|byte| {
+                byte.is_ascii_whitespace()
+                    || matches!(byte, b';' | b'|' | b')' | b']' | b'}' | b',')
+            })
+    }
+
+    /// `export-env` is lexed as `export`, `-`, `env`.
+    pub fn is_export_env_keyword(&self) -> bool {
+        if !matches!(self.tokens.peek_token(), Token::Bareword) {
+            return false;
+        }
+        let first = self.tokens.peek_span();
+        if self
+            .compiler
+            .get_span_contents_manual(first.start, first.end)
+            != b"export"
+        {
+            return false;
+        }
+        let Some((Token::Dash, dash)) = self.tokens.peek_ahead(1) else {
+            return false;
+        };
+        let Some((Token::Bareword, last)) = self.tokens.peek_ahead(2) else {
+            return false;
+        };
+        last.start == dash.end
+            && dash.start == first.end
+            && self.compiler.get_span_contents_manual(last.start, last.end) == b"env"
+            && self.compiler.source.get(last.end).is_none_or(|byte| {
+                byte.is_ascii_whitespace()
+                    || matches!(byte, b';' | b'|' | b')' | b']' | b'}' | b',')
+            })
     }
 
     pub fn is_dashdash(&self) -> bool {
@@ -2797,6 +4036,10 @@ impl Parser {
     pub fn is_keyword(&mut self, keyword: &[u8]) -> bool {
         if let (Token::Bareword, span) = self.tokens.peek() {
             self.compiler.get_span_contents_manual(span.start, span.end) == keyword
+                && self.compiler.source.get(span.end).is_none_or(|byte| {
+                    byte.is_ascii_whitespace()
+                        || matches!(byte, b';' | b'|' | b')' | b']' | b'}' | b',')
+                })
         } else {
             false
         }
@@ -2826,18 +4069,28 @@ impl Parser {
 
     pub fn is_simple_expression(&mut self) -> bool {
         self.is_string()
+            || self.tokens.peek_token() == Token::Datetime
+            || self.tokens.peek_token() == Token::BinaryPrefix
             || self.is_int()
             || self.is_float()
             || self.is_lcurly()
             || self.is_lsquare()
             || self.is_lparen()
             || self.is_dot()
+            || self.is_dotdot()
+            || self.tokens.peek_token() == Token::BacktickBareword
+            || self.tokens.peek_token() == Token::RawString
+            || matches!(
+                self.tokens.peek_token(),
+                Token::DqStringInterpStart | Token::SqStringInterpStart | Token::Percent
+            )
             || self.is_dollar()
             || self.is_keyword(b"true")
             || self.is_keyword(b"false")
             || self.is_keyword(b"null")
             || self.is_name()
             || self.is_caret()
+            || self.is_dash()
     }
 
     pub fn error_on_node(&mut self, message: impl Into<String>, node_id: NodeId) {

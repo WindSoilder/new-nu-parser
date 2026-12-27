@@ -68,6 +68,44 @@ fn top_level_variables_persist_between_submissions() {
 }
 
 #[test]
+fn row_predicates_preserve_seeded_variables_and_commands() {
+    let mut host = ReplHost::new().expect("runtime context");
+    host.submit("let threshold = 1").expect("definition");
+    host.submit("def greater [n] { $n > $threshold }")
+        .expect("command");
+    host.submit("let selected = ([{a: 1} {a: 2}] | where a > $threshold)")
+        .expect("row predicate");
+    assert_eq!(
+        host.submit("$env.NEW_NU_ROW_COUNT = ($selected | length)")
+            .expect("lookup"),
+        SubmissionOutcome::Executed
+    );
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "NEW_NU_ROW_COUNT")
+            .and_then(|v| v.as_int().ok()),
+        Some(1)
+    );
+    host.submit("[1 2] | any (greater $it)")
+        .expect("captured command");
+}
+
+#[test]
+fn exit_submission_returns_exit_outcome_without_terminating_the_test_process() {
+    let mut host = ReplHost::new().expect("runtime context");
+    assert_eq!(
+        host.submit("exit 7").expect("exit submission"),
+        SubmissionOutcome::Exit { code: 7 }
+    );
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "LAST_EXIT_CODE")
+            .and_then(|value| value.as_int().ok()),
+        Some(7)
+    );
+}
+
+#[test]
 fn custom_commands_persist_through_engine_registration() {
     let mut host = ReplHost::new().expect("runtime context");
     host.submit("def twice [x: int] { $x * 2 }")

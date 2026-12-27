@@ -1,7 +1,7 @@
 //! AST-independent construction and structural validation of Nushell IR.
 
 use nu_protocol::{
-    RegId, Span,
+    RegId, Span, VarId,
     ir::{DataSlice, Instruction, IrBlock, Literal, RedirectMode},
 };
 
@@ -19,6 +19,9 @@ pub struct IrBlockBuilder {
     data: Vec<u8>,
     labels: Vec<Option<usize>>,
     fixups: Vec<(usize, LabelId)>,
+    // Conservative barriers for tail removal; no per-statement label/scope scan.
+    max_branch_target: Option<usize>,
+    max_scope_end: usize,
 }
 
 impl Default for IrBlockBuilder {
@@ -42,6 +45,8 @@ impl IrBlockBuilder {
             data: vec![],
             labels: vec![],
             fixups: vec![],
+            max_branch_target: None,
+            max_scope_end: 0,
         }
     }
 
@@ -65,6 +70,15 @@ impl IrBlockBuilder {
     }
 
     pub fn push(&mut self, instruction: Instruction, span: Span) -> Result<(), String> {
+        let target = instruction.branch_target();
+        self.push_instruction(instruction, span)?;
+        if let Some(target) = target {
+            self.record_branch_target(target);
+        }
+        Ok(())
+    }
+
+    fn push_instruction(&mut self, instruction: Instruction, span: Span) -> Result<(), String> {
         validate_operands(
             &instruction,
             self.block.register_count,
@@ -77,8 +91,98 @@ impl IrBlockBuilder {
         Ok(())
     }
 
+    fn record_branch_target(&mut self, target: usize) {
+        self.max_branch_target = Some(self.max_branch_target.map_or(target, |max| max.max(target)));
+    }
+
+    /// Discard a statement result, omitting work when every path loads nothing.
+    ///
+    /// A branch can bypass the trailing load and arrive at the drain with a real
+    /// value or stream. Keep that drain, including its error and exit handling.
+    /// Only the untargeted tail can be removed, so earlier fixup indexes do not move.
+    pub fn drain_statement(&mut self, src: RegId, span: Span) -> Result<(), String> {
+        let len = self.here();
+        let loads_nothing = matches!(
+            self.block.instructions.last(),
+            Some(Instruction::LoadLiteral {
+                dst,
+                lit: Literal::Nothing | Literal::Empty,
+            }) if *dst == src
+        );
+        let is_target = |index| self.max_branch_target.is_some_and(|max| max >= index);
+        if !loads_nothing || is_target(len) {
+            return self.push(Instruction::Drain { src }, span);
+        }
+        let load = len - 1;
+        if !is_target(load)
+            && self
+                .block
+                .comments
+                .last()
+                .is_some_and(|comment| comment.is_empty())
+            && self.max_scope_end <= load
+        {
+            self.block.instructions.pop();
+            self.block.spans.pop();
+            self.block.comments.pop();
+        }
+        Ok(())
+    }
+
     pub fn here(&self) -> usize {
         self.block.instructions.len()
+    }
+
+    /// Move the single read of a variable that will immediately be overwritten.
+    /// Only transparent value instructions are accepted: no calls, branches,
+    /// deferred code, variable writes or hidden readers can precede the store.
+    pub(crate) fn take_assignment_variable_since(&mut self, start: usize, target: VarId) {
+        let Some(instructions) = self.block.instructions.get_mut(start..) else {
+            return;
+        };
+        let mut read = None;
+        for (index, instruction) in instructions.iter().enumerate() {
+            match instruction {
+                Instruction::LoadVariable {
+                    var_id,
+                    preserve_origin: false,
+                    ..
+                } => {
+                    if *var_id == target && read.replace(index).is_some() {
+                        return;
+                    }
+                }
+                Instruction::LoadLiteral { lit, .. } => match lit {
+                    Literal::Bool(_)
+                    | Literal::Int(_)
+                    | Literal::Float(_)
+                    | Literal::Filesize(_)
+                    | Literal::Duration(_)
+                    | Literal::Binary(_)
+                    | Literal::String(_)
+                    | Literal::RawString(_)
+                    | Literal::Date(_)
+                    | Literal::Nothing
+                    | Literal::List { .. }
+                    | Literal::Record { .. } => {}
+                    _ => return,
+                },
+                Instruction::BinaryOp { .. }
+                | Instruction::Collect { .. }
+                | Instruction::Span { .. }
+                | Instruction::ListPush { .. }
+                | Instruction::ListSpread { .. }
+                | Instruction::RecordInsert { .. }
+                | Instruction::RecordSpread { .. } => {}
+                _ => return,
+            }
+        }
+        if let Some(index) = read
+            && let Instruction::LoadVariable { dst, var_id, .. } = instructions[index]
+        {
+            // Runtime retains cloning for handlers, top-level stacks and debugging.
+            instructions[index] = Instruction::TakeVariable { dst, var_id };
+        }
     }
 
     pub fn label(&mut self) -> LabelId {
@@ -93,6 +197,7 @@ impl IrBlockBuilder {
         if entry.replace(here).is_some() {
             return Err("IR label was set twice".into());
         }
+        self.record_branch_target(here);
         Ok(())
     }
 
@@ -107,7 +212,9 @@ impl IrBlockBuilder {
             return Err("Instruction is not a branch".into());
         }
         let index = self.here();
-        self.push(instruction, span)?;
+        // This instruction's numeric destination is a placeholder. Its actual
+        // target becomes a removal barrier when set_label resolves the label.
+        self.push_instruction(instruction, span)?;
         self.fixups.push((index, label));
         Ok(())
     }
@@ -124,6 +231,7 @@ impl IrBlockBuilder {
         start: usize,
         bindings: std::sync::Arc<nu_protocol::engine::ScopeBindings>,
     ) {
+        self.max_scope_end = self.max_scope_end.max(self.here());
         self.block.scope_regions.push(nu_protocol::ir::ScopeRegion {
             start,
             end: self.here(),
@@ -306,5 +414,143 @@ fn validate_operands(
         Instruction::Iterate { stream, .. } => reg(*stream),
         Instruction::OnErrorInto { dst, .. } | Instruction::FinallyInto { dst, .. } => reg(*dst),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OUTPUT: RegId = RegId::new(0);
+
+    fn load_empty(builder: &mut IrBlockBuilder) {
+        builder
+            .push(
+                Instruction::LoadLiteral {
+                    dst: OUTPUT,
+                    lit: Literal::Empty,
+                },
+                Span::unknown(),
+            )
+            .unwrap();
+    }
+
+    fn finish(mut builder: IrBlockBuilder) -> IrBlock {
+        builder
+            .push(Instruction::Return { src: OUTPUT }, Span::unknown())
+            .unwrap();
+        builder.finish().unwrap()
+    }
+
+    #[test]
+    fn statement_discard_removes_only_an_untargeted_empty_tail() {
+        for lit in [Literal::Empty, Literal::Nothing] {
+            let mut builder = IrBlockBuilder::new();
+            builder
+                .push(
+                    Instruction::LoadLiteral { dst: OUTPUT, lit },
+                    Span::unknown(),
+                )
+                .unwrap();
+            builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+            let ir = finish(builder);
+            assert_eq!(ir.instructions.len(), 1);
+            assert_eq!(ir.spans.len(), 1);
+            assert_eq!(ir.comments.len(), 1);
+        }
+
+        let mut builder = IrBlockBuilder::new();
+        builder
+            .push(
+                Instruction::LoadLiteral {
+                    dst: OUTPUT,
+                    lit: Literal::Int(1),
+                },
+                Span::unknown(),
+            )
+            .unwrap();
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        assert!(matches!(
+            finish(builder).instructions[1],
+            Instruction::Drain { .. }
+        ));
+    }
+
+    #[test]
+    fn a_branch_to_the_discard_keeps_the_drain_and_fixup() {
+        let mut builder = IrBlockBuilder::new();
+        let drain = builder.label();
+        builder
+            .branch(Instruction::Jump { index: 0 }, drain, Span::unknown())
+            .unwrap();
+        load_empty(&mut builder);
+        builder.set_label(drain).unwrap();
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        let ir = finish(builder);
+        assert!(matches!(ir.instructions[0], Instruction::Jump { index: 2 }));
+        assert!(matches!(ir.instructions[2], Instruction::Drain { .. }));
+    }
+
+    #[test]
+    fn a_branch_to_the_empty_load_keeps_the_load() {
+        let mut builder = IrBlockBuilder::new();
+        let load = builder.label();
+        builder
+            .branch(Instruction::Jump { index: 0 }, load, Span::unknown())
+            .unwrap();
+        builder.set_label(load).unwrap();
+        load_empty(&mut builder);
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        let ir = finish(builder);
+        assert_eq!(ir.instructions.len(), 3);
+        assert!(matches!(ir.instructions[0], Instruction::Jump { index: 1 }));
+        assert!(matches!(
+            ir.instructions[1],
+            Instruction::LoadLiteral { .. }
+        ));
+    }
+
+    #[test]
+    fn direct_numeric_branches_also_protect_the_discard() {
+        let mut builder = IrBlockBuilder::new();
+        builder
+            .push(Instruction::Jump { index: 2 }, Span::unknown())
+            .unwrap();
+        load_empty(&mut builder);
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        assert!(matches!(
+            finish(builder).instructions[2],
+            Instruction::Drain { .. }
+        ));
+    }
+
+    #[test]
+    fn an_empty_load_into_another_register_does_not_remove_the_drain() {
+        let mut builder = IrBlockBuilder::new();
+        let other = builder.next_register().unwrap();
+        load_empty(&mut builder);
+        builder.drain_statement(other, Span::unknown()).unwrap();
+        assert!(
+            matches!(finish(builder).instructions[1], Instruction::Drain { src } if src == other)
+        );
+    }
+
+    #[test]
+    fn empty_loads_with_comments_or_scope_boundaries_are_preserved() {
+        let mut builder = IrBlockBuilder::new();
+        load_empty(&mut builder);
+        builder.block.comments[0] = "statement annotation".into();
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        let ir = finish(builder);
+        assert_eq!(ir.instructions.len(), 2);
+        assert_eq!(ir.comments[0].as_ref(), "statement annotation");
+
+        let mut builder = IrBlockBuilder::new();
+        load_empty(&mut builder);
+        builder.record_scope(0, Default::default());
+        builder.drain_statement(OUTPUT, Span::unknown()).unwrap();
+        let ir = finish(builder);
+        assert_eq!(ir.instructions.len(), 2);
+        assert_eq!(ir.scope_regions[0].end, 1);
     }
 }

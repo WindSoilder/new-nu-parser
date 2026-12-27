@@ -338,6 +338,53 @@ To run the benchmarks (using `cargo-export`):
 To compare against another revision, build it in another directory, then run `<another-directory>/benchmarks compare <reference-directory> ...options`.
 See [this helper](https://github.com/nushell/nushell/blob/bdbcf829673c0a51805499832c20fab8a010733d/toolkit.nu#L498) in the Nushell repository for a more streamlined experience (the `benchmark-log` was written before the `solo` run option was available).
 
+For a compile/check comparison against installed Nushell using real scripts:
+
+```sh
+cargo build -j 4 --release --offline --bin new-nu-parser
+python3 benches/corpus_benchmark.py --scripts ../nu_scripts
+```
+
+The runner recursively checks `.nu` files in `../nushell/crates/nu-std` and
+`../nu_scripts`, records rejections, crashes and timeouts, then repeats timings
+only for files accepted by both tools. It invokes Nushell with
+`-n --no-std-lib` and supplies the standard library source directory for explicit
+imports. Script bodies are not executed; imports, constants and attributes can
+still be processed during checking. Results go to `target/corpus-benchmark/`.
+Use a fresh `--output` directory to preserve previous runs, and pass
+`--baseline PREVIOUS/results.json` to compare acceptance and timings on unchanged
+sources. `--screen-only` records compatibility without repeated timings.
+Use `--help` for paths, sample counts and timeout options. This measures CLI
+compilation/checking, including startup; differing feature coverage and module
+semantics prevent treating the results as equivalent whole-library execution.
+Both tools receive the same include directory for imports.
+
+For checked runtime workloads (definitions, arithmetic and closure loops), run:
+
+```sh
+python3 benches/cli_benchmark.py --matched-nu target/nu-matched/release/nu
+```
+
+`--matched-nu` is optional; build a reference Nu with `-j 4` first. The runner
+always uses `-n --no-std-lib` for Nu and verifies each workload's exact output.
+Use `--baseline` with a preserved new-parser executable for paired comparisons.
+
+To measure execution inside each process, excluding startup and compilation:
+
+```sh
+python3 benches/runtime_benchmark.py --baseline PATH_TO_PREVIOUS_NEW \
+    --nu ../nushell/target/release/nu
+```
+
+This runs checked arithmetic, custom-command loops at 10k/100k iterations,
+and a fresh-list parameter workload through `timeit --output`, using five
+warmups and thirty measured samples by default.
+Raw samples, executable hashes, Nu version metadata and medians are saved in
+`target/runtime-benchmark/`. Run benchmarks after all builds finish. The
+`--matched-nu` label in the CLI runner means an additional reference executable;
+inspect its recorded features, allocator and build profile before interpreting
+it as an identical build configuration.
+
 ## Contributing
 
 You can just start hacking, the code should be more approachable than the old parser, and the stage-based structure makes it possible to split adding a feature into separate steps.

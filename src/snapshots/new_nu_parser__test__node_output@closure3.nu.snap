@@ -66,17 +66,13 @@ file_count: 0
 0: LoadLiteral { dst: RegId(0), lit: Closure(BlockId(0)) }
 1: Collect { src_dst: RegId(0) }
 2: StoreVariable { var_id: VarId(7), src: RegId(0) }
-3: LoadLiteral { dst: RegId(0), lit: Empty }
-4: Drain { src: RegId(0) }
-5: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 6 }) }
-6: Collect { src_dst: RegId(1) }
-7: GlobFrom { src_dst: RegId(1), no_expand: false }
-8: LoadVariable { dst: RegId(2), var_id: VarId(7), preserve_origin: false }
-9: Collect { src_dst: RegId(2) }
-10: PushPositional { src: RegId(1) }
-11: PushPositional { src: RegId(2) }
-12: RedirectOut { mode: Caller }
-13: RedirectErr { mode: Caller }
-14: LoadLiteral { dst: RegId(0), lit: Empty }
-15: Call { command: "run-external", src_dst: RegId(0) }
-16: Return { src: RegId(0) }
+3: LoadLiteral { dst: RegId(1), lit: String(DataSlice { start: 0, len: 6 }) }
+4: GlobFrom { src_dst: RegId(1), no_expand: false }
+5: LoadVariable { dst: RegId(2), var_id: VarId(7), preserve_origin: false }
+6: PushPositional { src: RegId(1) }
+7: PushPositional { src: RegId(2) }
+8: RedirectOut { mode: Caller }
+9: RedirectErr { mode: Caller }
+10: LoadLiteral { dst: RegId(0), lit: Empty }
+11: Call { command: "run-external", src_dst: RegId(0) }
+12: Return { src: RegId(0) }

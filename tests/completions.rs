@@ -108,6 +108,31 @@ fn editing_status_is_structured() {
 }
 
 #[test]
+fn editing_interpolation_retains_nested_expression_ownership() {
+    for line in [
+        r#"$"(echo "hi")""#,
+        r#"$"(echo "(")""#,
+        r#"$"(1 | into string)""#,
+        r#"$"outer ($"inner (2)")""#,
+    ] {
+        let analysis = analyze(line, line.len());
+        assert_eq!(analysis.completeness, InputCompleteness::Complete, "{line}");
+        assert!(
+            analysis.compiler.errors.is_empty(),
+            "{line}: {:?}",
+            analysis.compiler.errors
+        );
+    }
+    for line in [r#"$"(echo "hi")"#, r#"$"(1 | into string"#] {
+        assert_eq!(
+            analyze(line, line.len()).completeness,
+            InputCompleteness::Incomplete,
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn editing_ast_preserves_missing_member_and_attached_flag_ownership() {
     let analysis = analyze("$record.", 8);
     let target = analysis.site.member_target.expect("member target");

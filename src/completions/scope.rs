@@ -88,6 +88,33 @@ pub(crate) fn visible_in(
                                 );
                             }
                         }
+                        AstNode::Const {
+                            variable_name,
+                            ty,
+                            initializer,
+                        } if compiler.get_span(initializer).end <= cursor
+                            && compiler.get_span(node).start < cursor
+                            && !contexts.contains(&node) =>
+                        {
+                            if let Some(name) = name_text(compiler, variable_name) {
+                                result.variables.insert(
+                                    name.trim_start_matches('$').into(),
+                                    VisibleVariable {
+                                        metadata: SessionVariable {
+                                            ty: ty.map_or_else(
+                                                || inferred_type(compiler, initializer, 0),
+                                                |ty| declared_type(compiler, ty, 0),
+                                            ),
+                                            value: super::members::literal_value(
+                                                compiler,
+                                                initializer,
+                                                0,
+                                            ),
+                                        },
+                                    },
+                                );
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -115,8 +142,11 @@ pub(crate) fn visible_in(
                 add_variable(compiler, variable, Type::Any, &mut result)
             }
             AstNode::Match(id) => {
-                for &(pattern, body) in &compiler.matches[id.get()].match_arms {
-                    if contexts.contains(&body) {
+                let matched = &compiler.matches[id.get()];
+                for (index, &(pattern, body)) in matched.match_arms.iter().enumerate() {
+                    if contexts.contains(&body)
+                        || matched.guards[index].is_some_and(|guard| contexts.contains(&guard))
+                    {
                         add_pattern(compiler, pattern, &mut result);
                     }
                 }
@@ -184,6 +214,9 @@ fn add_params(
 fn add_pattern(compiler: &Compiler, node: NodeId, result: &mut VisibleSymbols) {
     match *compiler.get_node(node) {
         AstNode::Variable => add_variable(compiler, node, Type::Any, result),
+        AstNode::RestPattern(Some(variable)) => {
+            add_variable(compiler, variable, Type::List(Box::new(Type::Any)), result)
+        }
         AstNode::List(id) => {
             for &item in &compiler.lists[id.get()].items {
                 add_pattern(compiler, item, result);
@@ -219,6 +252,11 @@ pub(crate) fn declared_type(compiler: &Compiler, node: NodeId, depth: usize) -> 
             "bool" => Type::Bool,
             "string" | "path" | "directory" => Type::String,
             "cell-path" => Type::CellPath,
+            "duration" => Type::Duration,
+            "filesize" => Type::Filesize,
+            "datetime" => Type::Date,
+            "binary" => Type::Binary,
+            "glob" => Type::Glob,
             "list" => {
                 let inner = args
                     .and_then(|n| match compiler.get_node(n) {
@@ -276,6 +314,11 @@ pub(crate) fn inferred_type(compiler: &Compiler, node: NodeId, depth: usize) -> 
         }
         AstNode::Int => Type::Int,
         AstNode::Float => Type::Float,
+        AstNode::Duration => Type::Duration,
+        AstNode::Filesize => Type::Filesize,
+        AstNode::Datetime => Type::Date,
+        AstNode::Binary => Type::Binary,
+        AstNode::CellPath => Type::CellPath,
         AstNode::True | AstNode::False => Type::Bool,
         AstNode::String | AstNode::RawString | AstNode::Name | AstNode::StringInterp(_) => {
             Type::String
