@@ -30,6 +30,43 @@ fn top_level_variables_persist_between_submissions() {
 }
 
 #[test]
+fn relative_auto_cd_preserves_the_previous_directory() {
+    let mut host = ReplHost::new().expect("runtime context");
+    let previous = host.engine().cwd(Some(host.stack())).expect("initial cwd");
+
+    assert_eq!(
+        host.submit("..").expect("relative auto-cd"),
+        SubmissionOutcome::Executed
+    );
+
+    let current = host.engine().cwd(Some(host.stack())).expect("updated cwd");
+    assert_eq!(
+        current.as_std_path().canonicalize().expect("canonical cwd"),
+        previous
+            .as_std_path()
+            .join("..")
+            .canonicalize()
+            .expect("canonical parent")
+    );
+    let oldpwd = host
+        .stack()
+        .get_env_var(host.engine(), "OLDPWD")
+        .expect("previous directory");
+    assert_eq!(
+        oldpwd.as_str().expect("OLDPWD string"),
+        previous.to_string_lossy()
+    );
+    assert_eq!(
+        host.stack()
+            .get_env_var(host.engine(), "LAST_EXIT_CODE")
+            .expect("exit status")
+            .as_int()
+            .expect("integer exit status"),
+        0
+    );
+}
+
+#[test]
 fn custom_commands_persist_through_engine_registration() {
     let mut host = ReplHost::new().expect("runtime context");
     host.submit("def twice [x: int] { $x * 2 }")

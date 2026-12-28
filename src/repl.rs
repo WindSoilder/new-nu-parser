@@ -10,9 +10,8 @@ use crate::{
     typechecker::Typechecker,
 };
 use nu_protocol::{
-    PipelineData, Value, VarId,
+    PipelineData, Span, Value, VarId,
     engine::{EngineState, Stack, StateWorkingSet},
-    Span,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -202,7 +201,7 @@ impl ReplHost {
         Ok(SubmissionOutcome::Executed)
     }
 
-    fn set_repl_status(&mut self, elapsed: std::time::Duration, exit_code: i64) {
+    fn set_repl_status(&mut self, elapsed: std::time::Duration, exit_code: i32) {
         self.stack.add_env_var(
             "CMD_DURATION_MS".into(),
             Value::string(elapsed.as_millis().to_string(), Span::unknown()),
@@ -217,7 +216,9 @@ impl ReplHost {
         let text = source.trim();
         if text.is_empty()
             || text.chars().any(char::is_whitespace)
-            || text.chars().any(|c| matches!(c, ';' | '|' | '$' | '(' | ')' | '[' | ']'))
+            || text
+                .chars()
+                .any(|c| matches!(c, ';' | '|' | '$' | '(' | ')' | '[' | ']'))
             || !(text.contains('/') || text.contains('\\') || text.starts_with('.'))
         {
             return Ok(None);
@@ -233,7 +234,7 @@ impl ReplHost {
         let target = if candidate.is_absolute() {
             candidate
         } else {
-            cwd.into_std_path_buf().join(candidate)
+            cwd.as_std_path().join(candidate)
         };
         if !target.is_dir() {
             return Ok(None);
