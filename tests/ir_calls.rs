@@ -363,11 +363,23 @@ fn cli_runs_real_commands_with_environment_and_reports_subprocess_failure() {
 }
 
 #[test]
-fn unsupported_keywords_diagnose_and_runtime_signatures_check_argument_types() {
+fn collect_lowers_directly_and_runtime_signatures_check_argument_types() {
     let engine = runtime::default_context();
     let compiler = compile("collect", &engine);
     let mut ws = StateWorkingSet::new(&engine);
-    assert!(runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).is_err());
+    let block = runtime::compile(&compiler, compiler.root.unwrap(), &mut ws).unwrap();
+    assert!(
+        ws.get_block(block)
+            .ir_block
+            .as_ref()
+            .unwrap()
+            .instructions
+            .iter()
+            .any(|instruction| matches!(
+                instruction,
+                nu_protocol::ir::Instruction::CheckedCollect { .. }
+            ))
+    );
     let mut engine = engine;
     let delta = {
         let mut ws = StateWorkingSet::new(&engine);

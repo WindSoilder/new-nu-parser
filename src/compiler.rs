@@ -101,6 +101,12 @@ pub struct Compiler {
     /// These locals are resolved normally but must reuse their existing engine
     /// variable IDs during IR registration.
     pub prebound_variables: HashMap<VarId, VarId>,
+    /// Compile-time values keyed by local variable identity, including imported constants.
+    pub constants: HashMap<VarId, nu_protocol::Value>,
+    /// Expanded local syntax for type aliases visible in the supplied runtime.
+    pub imported_type_aliases: HashMap<Vec<u8>, NodeId>,
+    /// Read-only runtime metadata for explicit constant-command adapters.
+    pub(crate) runtime_context: Option<std::sync::Arc<nu_protocol::engine::EngineState>>,
 
     /// Mapping of builtin's id-> Command
     pub builtins: Vec<Box<dyn Command>>,
@@ -110,10 +116,21 @@ pub struct Compiler {
     pub command_redirections:
         HashMap<BuiltinId, (Option<nu_protocol::OutDest>, Option<nu_protocol::OutDest>)>,
     pub builtins_map: HashMap<Vec<u8>, BuiltinId>,
+    pub module_builtins: HashMap<Vec<u8>, BuiltinId>,
     /// Parse-time plugin imports, activated by the resolver in lexical order.
     pub prepared_plugin_imports: HashMap<NodeId, Vec<(Vec<u8>, BuiltinId)>>,
     /// Rendered help is metadata; asking for help never loads a plugin.
     pub plugin_use_help: HashMap<NodeId, String>,
+    /// Locally parsed file bodies attached by strict source preparation.
+    pub imported_modules: HashMap<Vec<u8>, NodeId>,
+    pub modules: HashMap<NodeId, crate::modules::ModuleInfo>,
+    pub import_effects: HashMap<NodeId, crate::modules::ImportEffect>,
+    pub hidden_effects: HashMap<NodeId, crate::modules::FrameNames>,
+    pub prepared_sources: HashMap<NodeId, crate::source_loading::LoadedSource>,
+    pub imported_overlays: Option<crate::overlays::OverlaySession>,
+    pub overlay_sessions: HashMap<NodeId, crate::overlays::OverlaySession>,
+    pub overlay_effects: HashMap<NodeId, crate::overlays::OverlayEffect>,
+    pub runtime_type_aliases: HashMap<NodeId, nu_protocol::TypeAliasId>,
 
     // Definitions:
     // indexed by FunId
@@ -166,14 +183,27 @@ impl Compiler {
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
             prebound_variables: HashMap::new(),
+            constants: HashMap::new(),
+            imported_type_aliases: HashMap::new(),
+            runtime_context: None,
             builtins: vec![],
             runtime_keywords: std::collections::HashSet::new(),
             runtime_commands: HashMap::new(),
             builtin_signatures: HashMap::new(),
             command_redirections: HashMap::new(),
             builtins_map: HashMap::new(),
+            module_builtins: HashMap::new(),
             prepared_plugin_imports: HashMap::new(),
             plugin_use_help: HashMap::new(),
+            prepared_sources: HashMap::new(),
+            imported_overlays: None,
+            overlay_sessions: HashMap::new(),
+            overlay_effects: HashMap::new(),
+            runtime_type_aliases: HashMap::new(),
+            imported_modules: HashMap::new(),
+            modules: HashMap::new(),
+            import_effects: HashMap::new(),
+            hidden_effects: HashMap::new(),
 
             // variables: vec![],
             // functions: vec![],
@@ -186,10 +216,68 @@ impl Compiler {
         compiler
     }
 
-    /// Import the visible commands of the engine that will execute this compiler.
+    /// Import visible commands, constants, and expanded type aliases from the
+    /// engine that will execute this compiler. Query `span_offset()` before
+    /// adding a source: imported type metadata owns local source spans too.
     pub fn with_engine(engine: &nu_protocol::engine::EngineState) -> Self {
         let mut compiler = Self::new();
         compiler.import_commands(engine);
+        compiler.runtime_context = Some(std::sync::Arc::new(engine.clone()));
+        let working_set = nu_protocol::engine::StateWorkingSet::new(engine);
+        for name in working_set.list_variables() {
+            let Some(runtime) = working_set.find_variable(name) else {
+                continue;
+            };
+            let Some(value) = engine.get_constant(runtime) else {
+                continue;
+            };
+            // $nu is addressed through the engine's reserved variable ID.
+            if runtime == nu_protocol::NU_VARIABLE_ID {
+                continue;
+            }
+            let name = name.strip_prefix(b"$").unwrap_or(name);
+            compiler.seed_variable(name, runtime, false);
+            let node = compiler.scope[0].variables[name];
+            compiler
+                .constants
+                .insert(compiler.var_resolution[&node], value.clone());
+        }
+        let mut aliases = std::collections::BTreeMap::new();
+        for overlay in engine.active_overlays(&[]) {
+            for (name, id) in &overlay.type_aliases {
+                if engine.find_type_alias(name, &[]) == Some(*id) {
+                    aliases.insert(name.clone(), engine.get_type_alias(*id).shape.clone());
+                }
+            }
+        }
+        for (name, shape) in aliases {
+            // The runtime stores a fully expanded shape. Parse its owned type
+            // spelling through our grammar so record field NodeIds belong here.
+            let source = format!(
+                "type {} = {}\n",
+                String::from_utf8_lossy(&name),
+                annotation_type_source(&shape.to_type())
+            );
+            let offset = compiler.span_offset();
+            compiler.add_file("<imported-type>", source.as_bytes());
+            let (tokens, error) = crate::lexer::lex(source.as_bytes(), offset);
+            if error.is_err() {
+                continue;
+            }
+            let errors = compiler.errors.len();
+            compiler = crate::parser::Parser::new(compiler, tokens).parse();
+            if compiler.errors.len() == errors
+                && let Some(root) = compiler.root
+                && let Some(&declaration) = compiler.get_block(root).nodes.first()
+                && let AstNode::TypeAlias { ty, .. } = *compiler.get_node(declaration)
+            {
+                compiler.imported_type_aliases.insert(name, ty);
+            }
+            compiler.errors.truncate(errors);
+            compiler.root = None;
+        }
+        crate::modules::import_runtime(&mut compiler, engine);
+        crate::overlays::import_runtime(&mut compiler, engine);
         compiler
     }
 
@@ -201,6 +289,27 @@ impl Compiler {
             let command = engine.get_decl(id);
             let builtin = self.import_runtime_declaration(id, command);
             self.builtins_map.insert(name, builtin);
+        }
+        // File modules prefer the language's builtins over caller overrides.
+        // Import only metadata; these fallback declarations remain invisible in
+        // ordinary frontend scopes.
+        for index in 0..engine.num_decls() {
+            let id = nu_protocol::DeclId::new(index);
+            let command = engine.get_decl(id);
+            if matches!(
+                command.command_type(),
+                nu_protocol::engine::CommandType::Builtin
+                    | nu_protocol::engine::CommandType::Keyword
+            ) {
+                let name = command.name().as_bytes().to_vec();
+                let builtin = self
+                    .builtins_map
+                    .get(&name)
+                    .copied()
+                    .filter(|b| self.runtime_commands.get(b) == Some(&id))
+                    .unwrap_or_else(|| self.import_runtime_declaration(id, command));
+                self.module_builtins.insert(name, builtin);
+            }
         }
     }
 
@@ -351,17 +460,11 @@ impl Compiler {
     }
 
     pub fn merge_name_bindings(&mut self, name_bindings: NameBindings) {
-        self.scope.extend(name_bindings.scope);
-        self.scope_stack.extend(name_bindings.scope_stack);
-        self.variables.extend(name_bindings.variables);
-        self.var_resolution.extend(name_bindings.var_resolution);
-        self.type_decls.extend(name_bindings.type_decls);
-        self.type_resolution.extend(name_bindings.type_resolution);
-        self.decls.extend(name_bindings.decls);
-        self.decl_nodes.extend(name_bindings.decl_nodes);
-        self.decl_resolution.extend(name_bindings.decl_resolution);
-        self.call_resolution.extend(name_bindings.call_resolution);
-        self.errors.extend(name_bindings.errors);
+        // The resolver owns a complete replacement of the seeded arenas. Extending
+        // them would duplicate imported module anchors and invalidate local IDs.
+        let existing = std::mem::take(&mut self.errors);
+        self.replace_name_bindings(name_bindings);
+        self.errors.splice(0..0, existing);
     }
 
     /// Replace name bindings after resolving a compiler seeded with prior
@@ -378,6 +481,12 @@ impl Compiler {
         self.decl_nodes = name_bindings.decl_nodes;
         self.decl_resolution = name_bindings.decl_resolution;
         self.call_resolution = name_bindings.call_resolution;
+        self.constants = name_bindings.constants;
+        self.modules = name_bindings.modules;
+        self.import_effects = name_bindings.import_effects;
+        self.hidden_effects = name_bindings.hidden_effects;
+        self.overlay_sessions = name_bindings.overlay_sessions;
+        self.overlay_effects = name_bindings.overlay_effects;
         self.errors = name_bindings.errors;
     }
 
@@ -387,6 +496,14 @@ impl Compiler {
     pub fn seed_variable(&mut self, name: &[u8], runtime: VarId, mutable: bool) {
         use crate::resolver::FrameType;
 
+        if let Some(&node) = self
+            .scope
+            .first()
+            .and_then(|scope| scope.variables.get(name))
+            && self.prebound_variables.get(&self.var_resolution[&node]) == Some(&runtime)
+        {
+            return;
+        }
         if self.scope.is_empty() {
             let anchor = NodeId::new(self.ast_nodes.len());
             self.ast_nodes.push(AstNode::Variable);
@@ -545,7 +662,12 @@ impl Compiler {
     }
 
     pub fn get_call(&self, node_id: NodeId) -> &Call {
-        let AstNode::Call(call_id) = self.ast_nodes[node_id.get()] else {
+        let (AstNode::Call(call_id)
+        | AstNode::PluginUse(call_id)
+        | AstNode::Run {
+            arguments: call_id, ..
+        }) = self.ast_nodes[node_id.get()]
+        else {
             unreachable!(
                 "internal error: expected call, got '{:?}'",
                 self.ast_nodes[node_id.get()]
@@ -641,5 +763,33 @@ impl Compiler {
 
     pub fn find_builtin(&self, name: &[u8]) -> Option<BuiltinId> {
         self.builtins_map.get(name).copied()
+    }
+}
+
+pub(crate) fn annotation_type_source(ty: &nu_protocol::Type) -> String {
+    match ty {
+        nu_protocol::Type::Record(fields) | nu_protocol::Type::Table(fields) => {
+            let kind = if matches!(ty, nu_protocol::Type::Record(_)) {
+                "record"
+            } else {
+                "table"
+            };
+            let fields = fields
+                .iter()
+                .map(|(name, ty)| format!("{name}: {}", annotation_type_source(ty)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{kind}<{fields}>")
+        }
+        nu_protocol::Type::List(inner) => format!("list<{}>", annotation_type_source(inner)),
+        nu_protocol::Type::OneOf(types) => format!(
+            "oneof<{}>",
+            types
+                .iter()
+                .map(annotation_type_source)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => ty.to_string(),
     }
 }

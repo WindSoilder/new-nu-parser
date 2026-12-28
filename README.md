@@ -73,6 +73,65 @@ For separate registration and execution, call `runtime::compile` with a
 `Compiler::with_engine`. Local variable, declaration, and block IDs are mapped
 to engine IDs during registration; compiler sources receive engine spans.
 
+`source`, `source-env`, and `run` have dedicated local syntax. Their filename
+must evaluate to a string or `null` at compile time. Preparation searches the
+source file's directory, the shell cwd, then visible `NU_LIB_DIRS`; nested
+files use this lexer/parser and retain their own diagnostic spans. `source`
+exposes declarations and executes statements at the source site. `source-env`
+keeps its declarations private while applying environment changes. `run` keeps
+script declarations and environment private, accepts pipeline input, and calls
+`def main` when present. `run --full-reparse FILE` (or `-f`) recompiles with this
+frontend at execution time; ordinary `run FILE` uses the prepared code. Flags
+after `FILE` belong to `main`, and `run -- FILE` ends keyword options. File
+context is restored after success, error, or `exit`. `source null` and
+`source-env null` do nothing; `run null` passes input through.
+
+Library hosts using these forms must call `source_loading::prepare_with_stack`
+(or `prepare` without a stack) after parsing and before resolution, using the
+same `StateWorkingSet` for preparation and IR registration. Merge its delta
+only after all stages succeed. This preparation also handles plugin imports
+when enabled. Editing/completion parsing never opens source files. Source
+preparation rejects cycles, nesting of 64 files, and files larger than 16 MiB.
+Keyword help, main subcommands, and declaration options remain unsupported.
+
+`module`, `use`, `hide`, `export`, and `export-env` also have parser-owned AST
+forms. Inline modules and file/directory modules share the source-preparation
+API above. Modules expose only explicit exports; supported export modifiers
+reuse `def`, `extern`, `alias`, `const`, `type`, `module`, and `use` syntax.
+Imports support named members, lists, wildcards, nested modules and command
+prefixes. Bare module imports expose exported constants as a record and leave
+type aliases private until explicitly imported. `hide` changes lexical
+visibility while retaining a module for later reimport.
+
+Module environment blocks run on `use`, including selective/empty imports,
+and retain file context across later REPL prompts. Top-level `export` wrappers
+are accepted; top-level `export-env` executes immediately at its site. Exported
+and private declarations retain local IR bodies and explicit runtime IDs.
+Modules, constants, types and executable aliases persist across submissions;
+failed compilation publishes none of them. Completion reads cached module
+metadata and inline syntax without loading files or running environment blocks.
+The local module subset does not implement upstream virtual/standard-library
+module discovery, reload/removal reconciliation, importer deprecation warnings,
+or every declaration option. General keyword help remains pending; the bare
+`export` group and `export --help` render the existing help service.
+
+`overlay new`, `overlay use`, and `overlay hide` are typed parser actions.
+They maintain ordered declaration scopes and saved environment layers across
+REPL submissions. Constant names, renamed/prefixed module imports,
+`--reload`, `--keep-custom` and `--keep-env` are supported; `overlay list` remains
+a runtime command. Ordinary reactivation preserves the saved environment;
+new/changed/reloaded modules run their environment blocks. File overlays notice
+changed bytes and recompile with this frontend. Direct deleted exports are
+removed without discarding independent imports from another overlay. New,
+hide and reactivation keep the current directory; module environment code may
+intentionally change it. Editing and completion never activate overlays.
+
+Overlay support shares the module subset above. Transitive dependency refresh,
+all upstream reexport reconciliation, keyword-action aliases, and general
+keyword help remain follow-up work. The bare overlay group and
+`overlay --help` render help. Native alias introspection remains limited as
+noted below.
+
 ## Plugins
 
 The `plugin` feature reuses Nushell's plugin engine and protocol. Plugins from
@@ -116,8 +175,8 @@ cargo run -j 4 --features plugin -- \
 
 Repeat `--plugins PATH` for multiple executables. `plugin list`, `plugin stop`,
 `plugin rm`, and `plugin add --shell` reuse their upstream implementations.
-`plugin use` currently accepts literal names/paths and `--plugin-config` paths;
-runtime expressions cannot determine a parse-time import. Imports obey lexical
+`plugin use` accepts literal names/paths and constant expressions, including
+`--plugin-config` paths. Ordinary runtime variables cannot determine a parse-time import. Imports obey lexical
 scope and are committed only after successful compilation.
 
 Plugin dynamic completions use the same editor-independent completion API as
@@ -219,7 +278,7 @@ buffers and leaves execution to the host:
 cargo run --features reedline --example completion_editor
 ```
 
-Module/overlay/export completion, terminal-taking interactive completers,
+Export-modifier completion, terminal-taking interactive completers,
 configured external completers, fuzzy matching, background scheduling, and
 cross-request caching remain deferred. Session snapshots avoid replaying
 historical source, but filesystem/PATH scans and custom completers are currently
@@ -259,9 +318,48 @@ conditionals and loops, commands and closures, aliases, extern signatures,
 match patterns, exceptions/finally, external processes, pipes, and overwrite /
 append redirections.
 
+`const name [: type] = expression` creates a compile-time value, and
+`type Name = type-expression` defines a declaration-order type alias. Both
+persist across successful REPL submissions. Constant expressions support
+literals, collections, references to earlier constants, arithmetic/comparisons,
+short-circuit logic, interpolation, inclusive ranges, cell paths, conditionals,
+and const-capable builtin pipelines. The same evaluator supplies parameter
+defaults and plugin import operands; it does not execute ordinary runtime
+commands. Constant command list spreads, closures, and general multi-statement
+constant blocks remain unsupported. Type aliases cover this frontend's existing
+annotation types; signature-specific path/directory parsing semantics are not
+preserved by alias import. Quoted member syntax such as `$nu.'temp-dir'` is
+required for dashed fields while the existing bare-member grammar is incomplete.
+
+`exit [integer-expression] [--abort]` is local parser syntax. The CLI and REPL
+return the requested status; embedding callers receive `SubmissionOutcome::Exit`
+from `ReplHost::submit` without terminating their process. Normal exit unwinds
+`finally`, while `--abort` skips it. The first word `exit` is reserved in local
+command declarations; names such as `exit-status`, data strings/record keys,
+and explicit external calls with `^exit` remain available.
+
+`collect [closure] [--keep-env]` is dedicated syntax and checks the stream's
+deferred process statuses before invoking its optional closure once. The
+collected value is both pipeline input and the closure's first argument.
+`--keep-env` retains the closure's environment changes; this honors the flag
+even though the pinned upstream compiler currently ignores it.
+
+`where` accepts explicit closures, closure variables/member expressions, and
+row conditions such as `where size > 2` or `where a and not b`. Bare fields on
+operator left sides and logical operands refer to the implicit `$it` row;
+comparison values remain ordinary values (`where type == file`). Filtering
+stays lazy, and explicit closures use their declared parameters or `$in`
+rather than gaining an implicit `$it`. Parenthesized expressions keep their
+ordinary expression meaning; they do not expand bare row-field names.
+
 This remains an experimental frontend, with a smaller grammar than Nushell.
-Open and exclusive ranges, match guards, modules/imports/overlays, and arbitrary
-parser keywords are not implemented. Each pipeline element accepts one explicit
+The [parser keyword plan](contributing/parser-keywords-plan.md) inventories
+the original missing forms and tracks their completed implementation as local syntax,
+including an explicit `exit` form and host lifecycle handling.
+All 38 upstream keyword names now have dedicated local syntax (37 without the
+optional plugin runtime), plus `exit`; this is not full Nushell compatibility.
+Open and exclusive ranges, match guards, and several signature-specific syntax
+forms remain unimplemented. Each pipeline element accepts one explicit
 file redirection; combined stdout/stderr redirection and a separate stream pipe
 are supported. Filename targets may be quoted, bare paths, variables, or
 parenthesized expressions. External argument concatenation supports attached
@@ -276,9 +374,11 @@ Mutable record field upserts retain existing field checks; broader control-flow
 shape inference is incomplete.
 
 Aliases expand lexically within one compiler, including prefixes and captures.
-They are not exported as engine alias objects, do not appear in `scope aliases`,
-and are not imported into later compiler instances. Custom commands and externs
-can persist through a caller-owned engine. Executable `Block` envelopes contain
+For later compiler instances, native alias adapters evaluate fixed arguments
+through local IR and forward evaluated arguments to the mapped runtime command.
+They persist alongside commands, externs and modules through a caller-owned
+engine. These adapters are not upstream AST alias objects, so `scope aliases`
+expansion introspection remains unavailable. Executable `Block` envelopes contain
 IR and metadata with empty AST pipelines, so upstream tools that inspect AST
 bodies (`explain`, AST-based output inference, and similar introspection) do not
 have full compatibility. Use IR execution and IR inspection for these blocks.

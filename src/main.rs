@@ -10,8 +10,8 @@ use new_nu_parser::resolver::Resolver;
 use new_nu_parser::runtime;
 use new_nu_parser::typechecker::Typechecker;
 use nu_protocol::{
-    PipelineData, Value,
-    engine::{Stack, StateWorkingSet},
+    PipelineData, ShellError, Value,
+    engine::{EngineState, Stack, StateWorkingSet},
     report_shell_error,
 };
 
@@ -66,6 +66,10 @@ impl Options {
 }
 
 fn main() {
+    exit(run());
+}
+
+fn run() -> i32 {
     let options = Options::parse(std::env::args().skip(1)).unwrap_or_else(|error| {
         eprintln!("{error}");
         exit(2);
@@ -74,7 +78,7 @@ fn main() {
         println!(
             "Usage: new-nu-parser [--run] [--no-print] [--plugin-config PATH] [--plugins EXECUTABLE] [FILE ...]\n       new-nu-parser [--plugin-config PATH] [--plugins EXECUTABLE] -c SOURCE\n\nNo source starts the interactive REPL (requires --features repl).\nPlugin options require --features plugin. Repeat --plugins to load several executables.\nUse --plugin-config to select a registry; plugin add creates it when absent."
         );
-        return;
+        return 0;
     }
     #[cfg(not(feature = "plugin"))]
     if options.registry.is_some() || !options.plugins.is_empty() {
@@ -93,16 +97,18 @@ fn main() {
             let result = new_nu_parser::repl::run_repl_with_plugins(&plugin_options);
             #[cfg(not(feature = "plugin"))]
             let result = new_nu_parser::repl::run_repl();
-            if let Err(error) = result {
-                eprintln!("{error}");
-                exit(1);
-            }
-            return;
+            return match result {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("{error}");
+                    1
+                }
+            };
         }
         #[cfg(not(feature = "repl"))]
         {
             eprintln!("interactive REPL requires `--features repl`");
-            return;
+            return 0;
         }
     }
     let do_run = options.run;
@@ -168,14 +174,19 @@ fn main() {
         }
 
         let mut working_set = StateWorkingSet::new(&engine);
-        #[cfg(feature = "plugin")]
-        if let Err(errors) = new_nu_parser::plugin_imports::prepare_with_stack(
+        if let Err(errors) = new_nu_parser::source_loading::prepare_with_stack(
             &mut compiler,
             &mut working_set,
             &stack,
         ) {
             let contents_str = String::from_utf8_lossy(&contents);
-            report_compile_errors(&fname, "plugin", &contents_str, &errors, &compiler);
+            report_compile_errors(
+                &fname,
+                "source preparation",
+                &contents_str,
+                &errors,
+                &compiler,
+            );
             exit(1);
         }
 
@@ -259,18 +270,15 @@ fn main() {
                         body => body.print_raw(&engine, false, false),
                     };
                     if let Err(error) = printed {
-                        report_shell_error(Some(&stack), &engine, &error);
-                        exit(1);
+                        return execution_error_status(error, &engine, &stack);
                     }
                     if let Err(error) = nu_protocol::process::check_exit_status_future(result.exit)
                     {
-                        report_shell_error(Some(&stack), &engine, &error);
-                        exit(1);
+                        return execution_error_status(error, &engine, &stack);
                     }
                 }
                 Err(error) => {
-                    report_shell_error(Some(&stack), &engine, &error);
-                    exit(1);
+                    return execution_error_status(error, &engine, &stack);
                 }
             }
         }
@@ -280,6 +288,22 @@ fn main() {
             exit(1);
         }
     }
+    0
+}
+
+fn execution_error_status(error: ShellError, engine: &EngineState, stack: &Stack) -> i32 {
+    let code = if let ShellError::Exit { code, .. } = error {
+        code
+    } else {
+        report_shell_error(Some(stack), engine, &error);
+        1
+    };
+    nu_engine::exit::kill_all_jobs(&engine.jobs);
+    #[cfg(feature = "plugin")]
+    if let Err(error) = new_nu_parser::plugins::stop_plugins(engine) {
+        report_shell_error(Some(stack), engine, &error);
+    }
+    code
 }
 
 fn report_lex_error(fname: &str, error: Spanned<LexError>, source_code: &str) {
@@ -307,22 +331,27 @@ fn report_compile_errors(
     errors: &[SourceError],
     compiler: &Compiler,
 ) {
-    let error_span = compiler.spans[errors[0].node_id.get()];
-    let mut builder = Report::build(
-        ReportKind::Error,
-        (fname, (error_span.start..error_span.start)),
-    )
-    .with_message(format!("{context} error"));
-
-    for e in errors {
-        let error_span = compiler.spans[e.node_id.get()];
-        builder = builder.with_label(
-            Label::new((fname, error_span.start..error_span.end))
-                .with_message(format!("Compiler err: {}", e.message)),
-        );
+    for error in errors {
+        let span = compiler.get_span(error.node_id);
+        let (name, offset, contents) = compiler
+            .file_offsets
+            .iter()
+            .find(|(_, start, end)| *start <= span.start && span.end <= *end)
+            .map(|(name, start, end)| {
+                (
+                    name.as_str(),
+                    *start,
+                    String::from_utf8_lossy(&compiler.source[*start..*end]),
+                )
+            })
+            .unwrap_or((fname, 0, std::borrow::Cow::Borrowed(source_code)));
+        let start = span.start.saturating_sub(offset);
+        let end = span.end.saturating_sub(offset);
+        Report::build(ReportKind::Error, (name, start..start))
+            .with_message(format!("{context} error"))
+            .with_label(Label::new((name, start..end)).with_message(&error.message))
+            .finish()
+            .eprint((name, Source::from(contents.as_ref())))
+            .expect("Output error should be successful");
     }
-    builder
-        .finish()
-        .eprint((fname, Source::from(source_code)))
-        .expect("Output error should be successful");
 }

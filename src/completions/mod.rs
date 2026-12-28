@@ -7,6 +7,7 @@ mod custom;
 mod dynamic;
 mod members;
 mod metadata;
+mod modules;
 mod paths;
 mod providers;
 #[cfg(feature = "reedline")]
@@ -14,6 +15,7 @@ pub mod reedline;
 mod scope;
 mod session;
 mod site;
+pub(crate) use site::children as ast_children;
 
 pub use providers::{
     complete, complete_analysis, complete_with_compiler, complete_with_diagnostics,
@@ -148,3 +150,5 @@ pub(crate) fn normalize_cursor(line: &str, cursor: usize) -> usize {
     }
     cursor
 }
+
+mod overlays;

@@ -423,6 +423,59 @@ fn help_does_not_require_a_registry() {
 }
 
 #[test]
+fn import_operands_use_lexically_visible_constants() {
+    let registry = Registry::new(SyntaxShape::Int);
+    let engine = runtime::default_context();
+    let source = format!(
+        "const name = 'fix' + 'ture'; const registry = '{}'; plugin use $name --plugin-config $registry; fixture 3",
+        registry.path.display()
+    );
+    let mut compiler = parse(&source, &engine);
+    assert!(
+        compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, new_nu_parser::parser::AstNode::PluginUse(_)))
+    );
+    let mut working_set = StateWorkingSet::new(&engine);
+    plugin_imports::prepare(&mut compiler, &mut working_set).unwrap();
+    resolve(&mut compiler);
+    check(&mut compiler);
+    assert!(compiler.errors.is_empty(), "{:?}", compiler.errors);
+    assert!(matches!(
+        fixture_calls(&compiler)[0],
+        Some(Decl::Builtin(_))
+    ));
+    runtime::compile(&compiler, compiler.root.unwrap(), &mut working_set).unwrap();
+
+    for source in [
+        format!(
+            "let name = 'fixture'; plugin use $name --plugin-config '{}'",
+            registry.path.display()
+        ),
+        format!(
+            "plugin use $name --plugin-config '{}'; const name = 'fixture'",
+            registry.path.display()
+        ),
+        format!(
+            "const name = 'fixture'; (let name = 'other'; plugin use $name --plugin-config '{}')",
+            registry.path.display()
+        ),
+    ] {
+        let mut compiler = parse(&source, &engine);
+        let mut working_set = StateWorkingSet::new(&engine);
+        let errors = plugin_imports::prepare(&mut compiler, &mut working_set).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("constant or literal")),
+            "{source}: {errors:?}"
+        );
+        assert!(engine.find_decl(b"fixture", &[]).is_none());
+    }
+}
+
+#[test]
 fn invalid_imports_report_local_diagnostics_without_evaluation() {
     let engine = runtime::default_context();
     for (source, expected) in [
@@ -451,4 +504,62 @@ fn invalid_imports_report_local_diagnostics_without_evaluation() {
             "{source}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn source_preparation_includes_plugin_imports_at_the_source_site() {
+    let registry = Registry::new(SyntaxShape::Int);
+    let path = registry.directory.join("imports.nu");
+    fs::write(&path, registry.import()).unwrap();
+    let engine = runtime::default_context();
+    let mut compiler = parse(
+        &format!("fixture 1; source '{}'; fixture 2", path.display()),
+        &engine,
+    );
+    let mut working_set = StateWorkingSet::new(&engine);
+    new_nu_parser::source_loading::prepare(&mut compiler, &mut working_set).unwrap();
+    resolve(&mut compiler);
+    let calls = fixture_calls(&compiler);
+    assert!(calls[0].is_none());
+    assert!(matches!(calls[1], Some(Decl::Builtin(_))));
+    check(&mut compiler);
+    assert!(compiler.errors.is_empty(), "{:?}", compiler.errors);
+    runtime::compile(&compiler, compiler.root.unwrap(), &mut working_set).unwrap();
+    let delta = working_set.render();
+    let mut engine = engine;
+    engine.merge_delta(delta).unwrap();
+    assert!(engine.find_decl(b"fixture", &[]).is_some());
+
+    let engine = runtime::default_context();
+    let mut compiler = parse(
+        &format!("source-env '{}'; fixture 2", path.display()),
+        &engine,
+    );
+    let mut working_set = StateWorkingSet::new(&engine);
+    new_nu_parser::source_loading::prepare(&mut compiler, &mut working_set).unwrap();
+    resolve(&mut compiler);
+    assert!(fixture_calls(&compiler)[0].is_none());
+}
+
+#[test]
+fn exported_commands_named_plugin_use_keep_local_command_semantics() {
+    let mut engine = runtime::default_context();
+    let mut compiler = parse(
+        "module m { export def 'plugin use' [n: int] { $n }; export def call-it [] { plugin use 42 } }; use m call-it; call-it",
+        &engine,
+    );
+    let mut working_set = StateWorkingSet::new(&engine);
+    plugin_imports::prepare(&mut compiler, &mut working_set).unwrap();
+    assert!(compiler.prepared_plugin_imports.is_empty());
+    resolve(&mut compiler);
+    check(&mut compiler);
+    let root = compiler.root.unwrap();
+    let id = runtime::compile(&compiler, root, &mut working_set).unwrap();
+    engine.merge_delta(working_set.render()).unwrap();
+    let result =
+        runtime::evaluate_block(&engine, &mut Stack::new(), id, PipelineData::empty()).unwrap();
+    assert_eq!(
+        result.body.into_value(Span::unknown()).unwrap(),
+        Value::test_int(42)
+    );
 }

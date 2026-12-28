@@ -79,6 +79,74 @@ impl<'a> IrGenerator<'a> {
         }
     }
 
+    pub(crate) fn reads_input(compiler: &Compiler, node: NodeId) -> bool {
+        calls::input_dependencies(compiler)[node.get()]
+    }
+    pub(crate) fn generate_argument_values(
+        &mut self,
+        node: NodeId,
+        values: &[NodeId],
+        external: bool,
+        needs_input: bool,
+    ) {
+        self.reset(Some(node));
+        let result = (|| {
+            if needs_input {
+                self.emit(
+                    node,
+                    Instruction::Collect {
+                        src_dst: BLOCK_INPUT,
+                    },
+                )?;
+                let saved = self.next_register(node)?;
+                self.emit(
+                    node,
+                    Instruction::Clone {
+                        dst: saved,
+                        src: BLOCK_INPUT,
+                    },
+                )?;
+                self.input_value = Some(saved);
+            }
+            self.load_literal(
+                node,
+                BLOCK_INPUT,
+                Literal::List {
+                    capacity: values.len(),
+                },
+            )?;
+            for &value in values {
+                let register = self.next_register(value)?;
+                if external
+                    && matches!(
+                        self.compiler.get_node(value),
+                        AstNode::FlagLong(_) | AstNode::FlagShort(_) | AstNode::FlagShortGroup(_)
+                    )
+                {
+                    let data = self
+                        .builder
+                        .data(self.compiler.get_span_contents(value))
+                        .map_err(|e| source_error(value, e))?;
+                    self.load_literal(value, register, Literal::String(data))?;
+                } else {
+                    self.lower_node(value, None, register)?;
+                    self.emit(value, Instruction::Collect { src_dst: register })?;
+                }
+                self.emit(
+                    value,
+                    Instruction::ListPush {
+                        src_dst: BLOCK_INPUT,
+                        item: register,
+                    },
+                )?;
+            }
+            self.emit(node, Instruction::Return { src: BLOCK_INPUT })
+        })();
+        if let Err(error) = result {
+            self.errors.push(error);
+        }
+    }
+
     /// Compile an explicit root. Diagnostics remain available through `errors()`.
     pub fn generate_root(&mut self, root: NodeId) {
         self.reset(Some(root));
@@ -238,10 +306,23 @@ impl<'a> IrGenerator<'a> {
             .copied()
             .ok_or_else(|| source_error(node, "Invalid AST root"))?;
         match ast {
-            AstNode::Def { .. } | AstNode::Alias { .. } | AstNode::Extern { .. } => {
-                self.load_literal(node, output, Literal::Empty)
+            AstNode::Overlay(crate::parser::OverlayAction::Group) => {
+                self.lower_keyword_group(node, b"overlay", output)
             }
-            AstNode::Closure { .. } => {
+            AstNode::Overlay(_) => self.lower_overlay(node, input, output),
+            AstNode::Use { .. } | AstNode::ExportEnv { .. } => {
+                self.lower_import(node, input, output)
+            }
+            AstNode::Export(None) => self.lower_keyword_group(node, b"export", output),
+            AstNode::Export(Some(inner)) => self.lower_node(inner, input, output),
+            AstNode::Module { .. }
+            | AstNode::Hide { .. }
+            | AstNode::Def { .. }
+            | AstNode::Alias { .. }
+            | AstNode::Extern { .. }
+            | AstNode::Const { .. }
+            | AstNode::TypeAlias { .. } => self.load_literal(node, output, Literal::Empty),
+            AstNode::Closure { .. } | AstNode::RowCondition { .. } => {
                 let id = self
                     .bindings
                     .and_then(|bindings| bindings.blocks.get(&node))
@@ -251,7 +332,18 @@ impl<'a> IrGenerator<'a> {
                     })?;
                 self.load_literal(node, output, Literal::Closure(id))
             }
-            AstNode::Call(_) => self.lower_call(node, input, output),
+            AstNode::Call(_) | AstNode::PluginUse(_) => self.lower_call(node, input, output),
+            AstNode::Source { .. } | AstNode::Run { .. } => self.lower_source(node, input, output),
+            AstNode::Exit { code, abort } => self.lower_exit(node, code, abort, input, output),
+            AstNode::Collect { closure, keep_env } => {
+                self.lower_collect(node, closure, keep_env, input, output)
+            }
+            AstNode::Where { predicate } => self.lower_where(node, predicate, input, output),
+            AstNode::Not(value) => {
+                self.lower_node(value, input, output)?;
+                self.emit(node, Instruction::Collect { src_dst: output })?;
+                self.emit(node, Instruction::Not { src_dst: output })
+            }
             AstNode::Pipeline(id) => self.lower_pipeline(node, id, input, output),
             AstNode::PipeElement { expr, redirection } => {
                 self.lower_redirect(node, expr, redirection, input, output)
@@ -317,6 +409,7 @@ impl<'a> IrGenerator<'a> {
             | AstNode::Range { .. }
             | AstNode::MemberAccess { .. }
             | AstNode::Variable
+            | AstNode::RowReference
             | AstNode::Let { .. } => self.lower_value(node, ast, input, output),
             AstNode::Int
             | AstNode::Float

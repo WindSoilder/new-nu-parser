@@ -52,7 +52,7 @@ impl IrGenerator<'_> {
                     self.load_literal(node, output, Literal::Nothing)
                 }
             }
-            AstNode::Variable => {
+            AstNode::Variable | AstNode::RowReference => {
                 let var_id = self.variable_id(node)?;
                 self.emit(
                     node,

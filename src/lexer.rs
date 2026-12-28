@@ -96,6 +96,11 @@ impl Tokens {
         self.spans[self.pos]
     }
 
+    pub(crate) fn peek_ahead(&self, offset: usize) -> Option<(Token, Span)> {
+        let position = self.pos.checked_add(offset)?;
+        Some((*self.tokens.get(position)?, *self.spans.get(position)?))
+    }
+
     pub(crate) fn comment_spans(&self) -> Vec<Span> {
         self.tokens
             .iter()

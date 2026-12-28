@@ -13,6 +13,7 @@ pub struct Parser {
     tokens: Tokens,
     editing: bool,
     completeness: InputCompleteness,
+    row_depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -222,6 +223,35 @@ impl AssignmentOrExpression {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
+pub enum OverlayAction {
+    Group,
+    New {
+        name: NodeId,
+        reload: bool,
+    },
+    Use {
+        name: NodeId,
+        rename: Option<NodeId>,
+        prefix: bool,
+        reload: bool,
+    },
+    Hide {
+        name: Option<NodeId>,
+        keep_custom: bool,
+        keep_env: Option<NodeId>,
+    },
+}
+impl OverlayAction {
+    pub fn children(self) -> Vec<NodeId> {
+        match self {
+            Self::Group => vec![],
+            Self::New { name, .. } => vec![name],
+            Self::Use { name, rename, .. } => std::iter::once(name).chain(rename).collect(),
+            Self::Hide { name, keep_env, .. } => name.into_iter().chain(keep_env).collect(),
+        }
+    }
+}
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum AstNode {
     Int,
     Float,
@@ -298,6 +328,58 @@ pub enum AstNode {
         initializer: NodeId,
         is_mutable: bool,
     },
+    Const {
+        variable_name: NodeId,
+        ty: Option<NodeId>,
+        initializer: NodeId,
+    },
+    TypeAlias {
+        name: NodeId,
+        ty: NodeId,
+    },
+    /// Dedicated import syntax; retains argument spans in the local call arena.
+    PluginUse(CallId),
+    Module {
+        name: NodeId,
+        block: Option<NodeId>,
+    },
+    Use {
+        head: NodeId,
+        members: CallId,
+    },
+    Hide {
+        head: NodeId,
+        members: CallId,
+    },
+    Overlay(OverlayAction),
+    Export(Option<NodeId>),
+    ExportEnv {
+        block: NodeId,
+    },
+    Source {
+        path: NodeId,
+        env: bool,
+    },
+    Run {
+        path: NodeId,
+        arguments: CallId,
+        full_reparse: bool,
+    },
+    Collect {
+        closure: Option<NodeId>,
+        keep_env: bool,
+    },
+    Where {
+        predicate: NodeId,
+    },
+    /// A parser-owned predicate closure with one implicit `$it` parameter.
+    RowCondition {
+        row: NodeId,
+        block: NodeId,
+    },
+    /// The implicit row parameter/reference, independent of source spelling.
+    RowReference,
+    Not(NodeId),
     While {
         condition: NodeId,
         block: NodeId,
@@ -311,6 +393,10 @@ pub enum AstNode {
         block: NodeId,
     },
     Return(Option<NodeId>),
+    Exit {
+        code: Option<NodeId>,
+        abort: bool,
+    },
     Break,
     Continue,
 
@@ -476,6 +562,7 @@ impl Parser {
             tokens,
             editing: false,
             completeness: InputCompleteness::Complete,
+            row_depth: 0,
         }
     }
 
@@ -706,10 +793,24 @@ impl Parser {
             return AssignmentOrExpression::Expression(self.match_expression());
         } else if self.is_keyword(b"try") {
             return AssignmentOrExpression::Expression(self.try_expression());
+        } else if self.is_exit_keyword() {
+            return AssignmentOrExpression::Expression(self.exit_expression());
+        } else if self.is_keyword_word(b"collect") {
+            return AssignmentOrExpression::Expression(self.collect_expression());
+        } else if self.is_keyword_word(b"where") {
+            return AssignmentOrExpression::Expression(self.where_expression());
+        } else if self.is_source_env_keyword() || self.is_keyword_word(b"source") {
+            return AssignmentOrExpression::Expression(self.source_expression());
+        } else if self.is_keyword_word(b"run") {
+            return AssignmentOrExpression::Expression(self.run_expression());
+        } else if self.is_plugin_use_keyword() {
+            let node = self.call(false);
+            let AstNode::Call(id) = self.compiler.ast_nodes[node.get()] else {
+                unreachable!()
+            };
+            self.compiler.ast_nodes[node.get()] = AstNode::PluginUse(id);
+            return AssignmentOrExpression::Expression(node);
         }
-        // TODO
-        // } else if self.is_keyword(b"where") {
-        // }
 
         // Otherwise assume a math expression
         let mut leftmost = self.simple_expression(BarewordContext::Call);
@@ -818,6 +919,20 @@ impl Parser {
         let (token, span) = self.tokens.peek();
 
         let mut expr = match token {
+            Token::Dash if self.is_negative_number() => {
+                self.tokens.advance();
+                let (number, end) = self.tokens.peek();
+                self.tokens.advance();
+                self.create_node(
+                    if number == Token::Int {
+                        AstNode::Int
+                    } else {
+                        AstNode::Float
+                    },
+                    span.start,
+                    end.end,
+                )
+            }
             Token::LCurly => self.record_or_closure(),
             Token::Caret => self.call(false),
             Token::LParen => {
@@ -827,7 +942,17 @@ impl Parser {
                 } else {
                     let nodes = self.statement_sequence(BlockContext::Parentheses);
                     self.rparen();
-                    if nodes.len() == 1 {
+                    if nodes.len() == 1
+                        && !matches!(
+                            self.compiler.get_node(nodes[0]),
+                            AstNode::Let { .. }
+                                | AstNode::Const { .. }
+                                | AstNode::TypeAlias { .. }
+                                | AstNode::Def { .. }
+                                | AstNode::Extern { .. }
+                                | AstNode::Alias { .. }
+                        )
+                    {
                         nodes[0]
                     } else {
                         self.compiler.blocks.push(Block::new(nodes));
@@ -880,6 +1005,14 @@ impl Parser {
             Token::Dollar => self.variable(),
             Token::DqStringInterpStart => self.string_interp(Token::DqStrInterpEnd),
             Token::SqStringInterpStart => self.string_interp(Token::SqStrInterpEnd),
+            Token::Bareword
+                if self.is_keyword_word(b"not")
+                    && matches!(bareword_context, BarewordContext::Call) =>
+            {
+                self.keyword(b"not");
+                let value = self.row_expression(60, false);
+                self.create_node(AstNode::Not(value), span.start, self.get_span_end(value))
+            }
             Token::Bareword => match self.compiler.get_span_contents_manual(span.start, span.end) {
                 b"true" => self.advance_node(AstNode::True, span),
                 b"false" => self.advance_node(AstNode::False, span),
@@ -2342,6 +2475,99 @@ impl Parser {
         )
     }
 
+    fn const_decl(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"const");
+        let variable_name = self.variable_decl();
+        let ty = if self.is_colon() {
+            self.colon();
+            Some(self.typename())
+        } else {
+            None
+        };
+        self.equals();
+        let initializer = self.pipeline_or_expression();
+        let end = self.get_span_end(initializer);
+        self.create_node(
+            AstNode::Const {
+                variable_name,
+                ty,
+                initializer,
+            },
+            start,
+            end,
+        )
+    }
+
+    fn type_alias_decl(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"type");
+        let name = self.identifier();
+        if matches!(
+            self.compiler.get_span_contents(name),
+            b"any"
+                | b"binary"
+                | b"block"
+                | b"bool"
+                | b"cell-path"
+                | b"closure"
+                | b"datetime"
+                | b"directory"
+                | b"duration"
+                | b"error"
+                | b"filesize"
+                | b"float"
+                | b"glob"
+                | b"int"
+                | b"list"
+                | b"nothing"
+                | b"number"
+                | b"path"
+                | b"range"
+                | b"record"
+                | b"string"
+                | b"table"
+                | b"oneof"
+        ) {
+            self.error_on_node("A type alias cannot shadow a built-in type", name);
+        }
+        self.equals();
+        let ty = self.typename();
+        let end = self.position();
+        self.create_node(AstNode::TypeAlias { name, ty }, start, end)
+    }
+
+    fn is_plugin_use_keyword(&mut self) -> bool {
+        self.is_keyword(b"plugin")
+            && self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                token == Token::Bareword
+                    && self.compiler.get_span_contents_manual(span.start, span.end) == b"use"
+                    && span.start > self.tokens.peek_span().end
+                    && self.tokens.peek_ahead(2).is_none_or(|(next, following)| {
+                        following.start > span.end
+                            || matches!(
+                                next,
+                                Token::Eof
+                                    | Token::Newline
+                                    | Token::Semicolon
+                                    | Token::Comment
+                                    | Token::RParen
+                                    | Token::RCurly
+                                    | Token::RSquare
+                                    | Token::Pipe
+                                    | Token::ErrGreaterThanPipe
+                                    | Token::OutErrGreaterThanPipe
+                                    | Token::OutGreaterThan
+                                    | Token::ErrGreaterThan
+                                    | Token::OutErrGreaterThan
+                                    | Token::OutGreaterGreaterThan
+                                    | Token::ErrGreaterGreaterThan
+                                    | Token::OutErrGreaterGreaterThan
+                            )
+                    })
+            })
+    }
+
     pub fn keyword(&mut self, keyword: &[u8]) {
         let _span = span!();
         if self.is_keyword(keyword) {
@@ -2438,16 +2664,43 @@ impl Parser {
             }
 
             if !has_attribute_parse_error {
+                let exported = self.is_keyword_word(b"export");
+                if exported {
+                    self.keyword(b"export");
+                }
                 if self.is_keyword(b"def") {
                     self.compiler.attributes.push(Attributes::new(attributes));
                     let attributes_id = AttributeId::new(self.compiler.attributes.len() - 1);
-                    code_body.push(self.def_decl(Some(attributes_id), declaration_start));
+                    let declaration = self.def_decl(Some(attributes_id), declaration_start);
+                    code_body.push(if exported {
+                        self.create_node(
+                            AstNode::Export(Some(declaration)),
+                            declaration_start,
+                            self.get_span_end(declaration),
+                        )
+                    } else {
+                        declaration
+                    });
                 } else {
                     let node_id =
                         self.error("attribute prefix must be followed by a `def` declaration");
                     code_body.push(node_id);
                 }
             }
+        } else if self.is_overlay_keyword() {
+            code_body.push(self.overlay_statement());
+        } else if self.is_keyword_word(b"module") {
+            code_body.push(self.module_decl());
+        } else if self.is_keyword_word(b"use") || self.is_keyword_word(b"hide") {
+            code_body.push(self.import_statement());
+        } else if self.is_export_env_keyword() {
+            let start = self.position();
+            self.identifier_allow_dash();
+            let block = self.block(BlockContext::Curlies);
+            let end = self.get_span_end(block);
+            code_body.push(self.create_node(AstNode::ExportEnv { block }, start, end));
+        } else if self.is_keyword_word(b"export") {
+            code_body.push(self.export_decl());
         } else if self.is_keyword(b"def") {
             let declaration_start = self.position();
             code_body.push(self.def_decl(None, declaration_start));
@@ -2455,6 +2708,10 @@ impl Parser {
             code_body.push(self.let_decl());
         } else if self.is_keyword(b"mut") {
             code_body.push(self.mut_decl());
+        } else if self.is_keyword_word(b"const") {
+            code_body.push(self.const_decl());
+        } else if self.is_keyword_word(b"type") {
+            code_body.push(self.type_alias_decl());
         } else if self.is_keyword(b"while") {
             code_body.push(self.while_statement());
         } else if self.is_flow_statement() {
@@ -2570,6 +2827,636 @@ impl Parser {
         };
 
         self.create_node(AstNode::Return(ret_val), span_start, span_end)
+    }
+
+    fn is_overlay_keyword(&mut self) -> bool {
+        if !self.is_keyword_word(b"overlay") {
+            return false;
+        }
+        self.tokens.peek_ahead(1).is_none_or(|(token, span)| {
+            matches!(
+                token,
+                Token::Eof
+                    | Token::Newline
+                    | Token::Semicolon
+                    | Token::Comment
+                    | Token::RCurly
+                    | Token::RParen
+            ) || matches!(
+                self.compiler.get_span_contents_manual(span.start, span.end),
+                b"new" | b"use" | b"hide"
+            ) || token == Token::DashDash
+                || token == Token::Dash
+        })
+    }
+    fn overlay_statement(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"overlay");
+        if self.keyword_operand_end() {
+            return self.create_node(AstNode::Overlay(OverlayAction::Group), start, start + 7);
+        }
+        let action = self.argument();
+        let kind = self.compiler.node_as_str(action).to_owned();
+        if matches!(kind.as_str(), "--help" | "-h") {
+            return self.create_node(
+                AstNode::Overlay(OverlayAction::Group),
+                start,
+                self.get_span_end(action),
+            );
+        }
+        if !matches!(kind.as_str(), "new" | "use" | "hide") {
+            return self.error_on_overlay(action, start);
+        }
+        let mut name = None;
+        let mut rename = None;
+        let mut prefix = false;
+        let mut reload = false;
+        let mut keep_custom = false;
+        let mut keep_env = None;
+        let mut end = self.get_span_end(action);
+        let mut options = true;
+        while !self.keyword_operand_end() {
+            let before = self.tokens.pos();
+            if options
+                && self.is_dashdash()
+                && self.tokens.peek_ahead(1).is_none_or(|(token, span)| {
+                    span.start > self.tokens.peek_span().end
+                        || matches!(token, Token::Eof | Token::Newline | Token::Semicolon)
+                })
+            {
+                end = self.tokens.peek_span().end;
+                self.tokens.advance();
+                options = false;
+            } else if options && (self.is_dashdash() || self.is_dash()) {
+                let flag = self.argument();
+                end = self.get_span_end(flag);
+                let text = self.compiler.node_as_str(flag).to_owned();
+                match text.as_str() {
+                    "--" => options = false,
+                    "--prefix" | "-p" if kind == "use" && !prefix => prefix = true,
+                    "--reload" | "-r" if kind != "hide" && !reload => reload = true,
+                    "--keep-custom" | "-k" if kind == "hide" && !keep_custom => keep_custom = true,
+                    "--keep-env" | "-e" if kind == "hide" && keep_env.is_none() => {
+                        if self.keyword_operand_end() {
+                            self.error_on_node("--keep-env requires a list", flag);
+                        } else {
+                            let value = self.argument();
+                            end = self.get_span_end(value);
+                            keep_env = Some(value);
+                        }
+                    }
+                    _ => self.error_on_node("invalid or duplicated overlay option", flag),
+                }
+            } else if kind == "use"
+                && self.is_keyword_word(b"as")
+                && name.is_some()
+                && rename.is_none()
+            {
+                self.keyword(b"as");
+                let value = if self.keyword_operand_end() {
+                    self.error("as requires an overlay name")
+                } else {
+                    self.argument()
+                };
+                end = self.get_span_end(value);
+                rename = Some(value);
+            } else {
+                let value = self.argument();
+                end = self.get_span_end(value);
+                if name.is_some() {
+                    self.error_on_node("unexpected overlay argument", value);
+                } else {
+                    name = Some(value);
+                }
+            }
+            if before == self.tokens.pos() {
+                self.error("invalid overlay argument");
+                break;
+            }
+        }
+        let action = match kind.as_str() {
+            "new" => OverlayAction::New {
+                name: name.unwrap_or_else(|| self.error("overlay new requires a name")),
+                reload,
+            },
+            "use" => OverlayAction::Use {
+                name: name
+                    .unwrap_or_else(|| self.error("overlay use requires a module or overlay")),
+                rename,
+                prefix,
+                reload,
+            },
+            _ => OverlayAction::Hide {
+                name,
+                keep_custom,
+                keep_env,
+            },
+        };
+        self.create_node(AstNode::Overlay(action), start, end)
+    }
+    fn error_on_overlay(&mut self, node: NodeId, start: usize) -> NodeId {
+        self.error_on_node(
+            "overlay requires new, use, hide, or a runtime subcommand",
+            node,
+        );
+        self.create_node(
+            AstNode::Overlay(OverlayAction::Group),
+            start,
+            self.get_span_end(node),
+        )
+    }
+
+    fn module_decl(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"module");
+        let name = if self.keyword_operand_end() {
+            self.error("module requires a name or filename")
+        } else {
+            self.argument()
+        };
+        let block = if self.is_lcurly() {
+            Some(self.block(BlockContext::Curlies))
+        } else {
+            None
+        };
+        if block.is_some()
+            && !matches!(
+                self.compiler.get_node(name),
+                AstNode::Name | AstNode::String | AstNode::RawString
+            )
+        {
+            self.error_on_node("An inline module requires a literal name", name);
+        }
+        let end = self.get_span_end(block.unwrap_or(name));
+        if !self.keyword_operand_end() {
+            self.error("unexpected module argument");
+        }
+        self.create_node(AstNode::Module { name, block }, start, end)
+    }
+
+    fn import_statement(&mut self) -> NodeId {
+        let start = self.position();
+        let hide = self.is_keyword_word(b"hide");
+        self.keyword(if hide { b"hide" } else { b"use" });
+        let head = if self.keyword_operand_end() {
+            self.error("import requires a module or name")
+        } else {
+            self.argument()
+        };
+        let mut parts = vec![];
+        while !self.keyword_operand_end() {
+            let before = self.tokens.pos();
+            if self.tokens.peek_token() == Token::Asterisk {
+                let span = self.tokens.peek_span();
+                self.tokens.advance();
+                parts.push(self.create_node(AstNode::Name, span.start, span.end));
+            } else {
+                parts.push(self.argument());
+            }
+            if before == self.tokens.pos() {
+                self.error("invalid import pattern");
+                break;
+            }
+        }
+        let end = parts
+            .last()
+            .map_or(self.get_span_end(head), |n| self.get_span_end(*n))
+            .max(self.position());
+        let members = CallId::new(self.compiler.calls.len());
+        self.compiler.calls.push(Call::new(parts, false, false));
+        self.create_node(
+            if hide {
+                AstNode::Hide { head, members }
+            } else {
+                AstNode::Use { head, members }
+            },
+            start,
+            end,
+        )
+    }
+
+    fn export_decl(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"export");
+        if self.keyword_operand_end() {
+            return self.create_node(AstNode::Export(None), start, start + 6);
+        }
+        if self.is_dashdash() || self.is_dash() {
+            let flag = self.argument();
+            if matches!(self.compiler.node_as_str(flag), "--help" | "-h") {
+                return self.create_node(AstNode::Export(None), start, self.get_span_end(flag));
+            }
+            self.error_on_node("export accepts --help/-h", flag);
+            return self.create_node(AstNode::Export(None), start, self.get_span_end(flag));
+        }
+        let allowed = [
+            b"def".as_slice(),
+            b"extern",
+            b"alias",
+            b"const",
+            b"type",
+            b"module",
+            b"use",
+        ]
+        .iter()
+        .any(|word| self.is_keyword_word(word));
+        if !allowed {
+            return self.error("export requires alias, const, def, extern, module, type, or use");
+        }
+        let mut declaration = vec![];
+        self.statement(&mut declaration);
+        let node = declaration
+            .first()
+            .copied()
+            .unwrap_or_else(|| self.error("missing exported declaration"));
+        let end = self.get_span_end(node);
+        self.create_node(AstNode::Export(Some(node)), start, end)
+    }
+
+    fn is_export_env_keyword(&mut self) -> bool {
+        self.is_keyword(b"export")
+            && self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                token == Token::Dash && span.start == self.tokens.peek_span().end
+            })
+            && self.tokens.peek_ahead(2).is_some_and(|(token, span)| {
+                token == Token::Bareword
+                    && self
+                        .tokens
+                        .peek_ahead(1)
+                        .is_some_and(|(_, dash)| dash.end == span.start)
+                    && self.compiler.get_span_contents_manual(span.start, span.end) == b"env"
+                    && self.tokens.peek_ahead(3).is_none_or(|(next, after)| {
+                        after.start > span.end
+                            || matches!(next, Token::Eof | Token::Newline | Token::Semicolon)
+                    })
+            })
+    }
+
+    fn keyword_operand_end(&mut self) -> bool {
+        !self.has_tokens()
+            || self.is_newline()
+            || self.is_semicolon()
+            || self.is_comment()
+            || self.is_rparen()
+            || self.is_rcurly()
+            || self.is_rsquare()
+            || self.is_string_interp_rparen()
+            || self.is_pipelike()
+            || self.is_redirection()
+    }
+
+    fn source_expression(&mut self) -> NodeId {
+        let start = self.position();
+        let env = self.is_source_env_keyword();
+        if env {
+            self.identifier_allow_dash();
+        } else {
+            self.keyword(b"source");
+        }
+        let path = if self.keyword_operand_end() {
+            self.error("source requires a constant filename or null")
+        } else {
+            self.argument()
+        };
+        let end = self.get_span_end(path);
+        while !self.keyword_operand_end() {
+            self.error("source accepts one filename");
+        }
+        self.create_node(AstNode::Source { path, env }, start, end)
+    }
+
+    fn is_source_env_keyword(&mut self) -> bool {
+        self.is_keyword(b"source")
+            && self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+                token == Token::Dash && span.start == self.tokens.peek_span().end
+            })
+            && self.tokens.peek_ahead(2).is_some_and(|(token, span)| {
+                token == Token::Bareword
+                    && self.compiler.get_span_contents_manual(span.start, span.end) == b"env"
+                    && self.tokens.peek_ahead(3).is_none_or(|(next, after)| {
+                        after.start > span.end
+                            || matches!(next, Token::Eof | Token::Newline | Token::Semicolon)
+                    })
+            })
+    }
+
+    fn run_expression(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"run");
+        let mut full_reparse = false;
+        while self.is_dashdash() || self.is_dash() {
+            if self.is_dashdash()
+                && self.tokens.peek_ahead(1).is_none_or(|(token, span)| {
+                    span.start > self.tokens.peek_span().end
+                        || matches!(token, Token::Eof | Token::Newline)
+                })
+            {
+                self.tokens.advance();
+                break;
+            }
+            let flag = self.argument();
+            let text = self.compiler.node_as_str(flag);
+            if text == "--" {
+                break;
+            }
+            if matches!(text, "--full-reparse" | "-f") && !full_reparse {
+                full_reparse = true;
+            } else {
+                self.error_on_node("run accepts --full-reparse/-f before the filename", flag);
+            }
+        }
+        let path = if self.keyword_operand_end() {
+            self.error("run requires a constant filename or null")
+        } else {
+            self.argument()
+        };
+        let mut parts = vec![path];
+        while !self.keyword_operand_end() {
+            parts.push(self.argument());
+        }
+        let end = parts
+            .last()
+            .map_or(self.get_span_end(path), |node| self.get_span_end(*node));
+        let arguments = CallId::new(self.compiler.calls.len());
+        self.compiler.calls.push(Call::new(parts, false, false));
+        self.create_node(
+            AstNode::Run {
+                path,
+                arguments,
+                full_reparse,
+            },
+            start,
+            end,
+        )
+    }
+
+    fn collect_expression(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"collect");
+        let mut end = start + b"collect".len();
+        let mut closure = None;
+        let mut keep_env = false;
+        while !self.keyword_operand_end() {
+            if self.is_dashdash() {
+                self.tokens.advance();
+                let flag = self.flag_name();
+                end = self.get_span_end(flag);
+                if self.compiler.get_span_contents(flag) != b"keep-env" {
+                    self.error_on_node("collect only accepts --keep-env", flag);
+                } else if keep_env {
+                    self.error_on_node("duplicated --keep-env flag", flag);
+                } else {
+                    keep_env = true;
+                }
+                if self.is_equals() {
+                    self.error("--keep-env does not take a value");
+                }
+            } else if self.is_simple_expression() {
+                let value = self.simple_expression(BarewordContext::String);
+                let value = self.empty_record_as_closure(value);
+                end = self.get_span_end(value);
+                if closure.is_some() {
+                    self.error_on_node("collect accepts at most one closure", value);
+                } else {
+                    closure = Some(value);
+                }
+            } else {
+                let error = self.error("expected a collect closure or --keep-env");
+                end = self.get_span_end(error);
+            }
+        }
+        self.create_node(AstNode::Collect { closure, keep_env }, start, end)
+    }
+
+    fn where_expression(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"where");
+        // An owned parameter anchor has no source spelling dependency. Every
+        // implicit reference resolves to this one binding in the predicate scope.
+        let row = self.create_node(AstNode::RowReference, start, start + b"where".len());
+        let predicate = if self.keyword_operand_end() {
+            self.error("where requires a row condition or closure")
+        } else {
+            self.row_expression(0, true)
+        };
+        let predicate = self.empty_record_as_closure(predicate);
+        let end = self.get_span_end(predicate);
+        while !self.keyword_operand_end() {
+            self.error("unexpected argument after where condition");
+        }
+        let predicate = if matches!(self.compiler.get_node(predicate), AstNode::Closure { .. })
+            || self.is_closure_variable_operand(predicate)
+        {
+            predicate
+        } else {
+            let begin = self.compiler.get_span(predicate).start;
+            self.compiler.blocks.push(Block::new(vec![predicate]));
+            let block = self.create_node(
+                AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                begin,
+                end,
+            );
+            self.create_node(AstNode::RowCondition { row, block }, start, end)
+        };
+        self.create_node(AstNode::Where { predicate }, start, end)
+    }
+
+    fn is_closure_variable_operand(&self, node: NodeId) -> bool {
+        match *self.compiler.get_node(node) {
+            AstNode::Variable => self.compiler.get_span_contents(node) != b"$it",
+            AstNode::MemberAccess { target, .. } => self.is_closure_variable_operand(target),
+            _ => false,
+        }
+    }
+
+    fn empty_record_as_closure(&mut self, node: NodeId) -> NodeId {
+        if let AstNode::Record(id) = *self.compiler.get_node(node)
+            && self.compiler.records[id.get()].pairs.is_empty()
+        {
+            let span = self.compiler.get_span(node);
+            self.compiler.blocks.push(Block::new(Vec::new()));
+            let block = self.create_node(
+                AstNode::Block(BlockId::new(self.compiler.blocks.len() - 1)),
+                span.start,
+                span.end,
+            );
+            self.compiler.ast_nodes[node.get()] = AstNode::Closure {
+                params: None,
+                block,
+            };
+        }
+        node
+    }
+
+    /// Row conditions have expression syntax, never command-argument syntax.
+    /// Logical operands and operator left sides can name row fields; comparison
+    /// right sides remain ordinary values, as in `where type == file`.
+    fn row_expression(&mut self, minimum: usize, normalize_field: bool) -> NodeId {
+        if self.row_depth >= 128 {
+            return self.error("Row condition nesting limit exceeded");
+        }
+        self.row_depth += 1;
+        let result = self.row_expression_inner(minimum, normalize_field);
+        self.row_depth -= 1;
+        result
+    }
+
+    fn row_expression_inner(&mut self, minimum: usize, normalize_field: bool) -> NodeId {
+        let mut lhs = if self.is_keyword_word(b"not") {
+            let start = self.position();
+            self.keyword(b"not");
+            let value = self.row_expression(60, normalize_field);
+            self.create_node(AstNode::Not(value), start, self.get_span_end(value))
+        } else if self.keyword_operand_end() {
+            self.error("incomplete row condition")
+        } else {
+            let bare = self.tokens.peek_token() == Token::Bareword
+                && !self.is_keyword(b"true")
+                && !self.is_keyword(b"false")
+                && !self.is_keyword(b"null");
+            let value = self.simple_expression(BarewordContext::String);
+            if bare && normalize_field {
+                self.row_field(value)
+            } else {
+                value
+            }
+        };
+        while !self.keyword_operand_end() && self.is_operator() {
+            // Inspect precedence before consuming, so a recursive RHS can
+            // leave a looser logical operator to its enclosing expression.
+            let checkpoint = self.get_rollback_point();
+            let missing_space_before = !self.is_horizontal_space();
+            let op = self.operator();
+            let precedence = self.compiler.get_node(op).precedence();
+            if precedence < minimum || precedence == ASSIGNMENT_PRECEDENCE {
+                self.apply_rollback(checkpoint);
+                break;
+            }
+            if missing_space_before {
+                self.error_on_node("missing space before operator", op);
+            }
+            if !self.is_eof() && !self.is_horizontal_space() {
+                self.error_on_node("missing space after operator", op);
+            }
+            let normalize_rhs = matches!(
+                self.compiler.get_node(op),
+                AstNode::And | AstNode::Or | AstNode::Xor
+            );
+            let rhs = self.row_expression(precedence + 1, normalize_rhs);
+            let (start, end) = self.spanning(lhs, rhs);
+            lhs = self.create_node(AstNode::BinaryOp { lhs, op, rhs }, start, end);
+        }
+        lhs
+    }
+
+    fn row_field(&mut self, node: NodeId) -> NodeId {
+        match *self.compiler.get_node(node) {
+            AstNode::String | AstNode::Name => {
+                let span = self.compiler.get_span(node);
+                let target = self.create_node(AstNode::RowReference, span.start, span.start);
+                self.create_node(
+                    AstNode::MemberAccess {
+                        target,
+                        field: node,
+                    },
+                    span.start,
+                    span.end,
+                )
+            }
+            AstNode::MemberAccess { target, field } => {
+                let target = self.row_field(target);
+                let span = self.compiler.get_span(node);
+                self.create_node(
+                    AstNode::MemberAccess { target, field },
+                    span.start,
+                    span.end,
+                )
+            }
+            _ => node,
+        }
+    }
+
+    fn exit_expression(&mut self) -> NodeId {
+        let start = self.position();
+        self.keyword(b"exit");
+        let mut end = start + b"exit".len();
+        let mut code = None;
+        let mut abort = false;
+        while self.has_tokens()
+            && !self.is_newline()
+            && !self.is_semicolon()
+            && !self.is_comment()
+            && !self.is_rparen()
+            && !self.is_rcurly()
+            && !self.is_rsquare()
+            && !self.is_string_interp_rparen()
+            && !self.is_pipelike()
+            && !self.is_redirection()
+        {
+            if self.is_dashdash() {
+                let flag_start = self.position();
+                self.tokens.advance();
+                let name = self.flag_name();
+                end = self.get_span_end(name);
+                let flag = self.create_node(AstNode::FlagLong(name), flag_start, end);
+                if self.compiler.get_span_contents(name) != b"abort" {
+                    self.error_on_node("exit only accepts the --abort flag", flag);
+                } else if abort {
+                    self.error_on_node("duplicated --abort flag", flag);
+                } else {
+                    abort = true;
+                }
+                if self.is_equals() {
+                    self.error("--abort does not take a value");
+                }
+            } else if self.is_expression() {
+                let value = self.expression();
+                end = self.get_span_end(value);
+                if code.is_some() {
+                    self.error_on_node("exit accepts at most one exit code", value);
+                } else {
+                    code = Some(value);
+                }
+            } else {
+                let unexpected = self.error("expected an exit code expression or --abort");
+                end = self.get_span_end(unexpected);
+            }
+        }
+        self.create_node(AstNode::Exit { code, abort }, start, end)
+    }
+
+    fn is_exit_keyword(&mut self) -> bool {
+        self.is_keyword_word(b"exit")
+    }
+
+    fn is_keyword_word(&mut self, keyword: &[u8]) -> bool {
+        if !self.is_keyword(keyword) {
+            return false;
+        }
+        let end = self.tokens.peek_span().end;
+        self.tokens.peek_ahead(1).is_none_or(|(token, span)| {
+            span.start > end
+                || matches!(
+                    token,
+                    Token::Eof
+                        | Token::Newline
+                        | Token::Semicolon
+                        | Token::Comment
+                        | Token::RParen
+                        | Token::RCurly
+                        | Token::RSquare
+                        | Token::StrInterpRParen
+                        | Token::Pipe
+                        | Token::ErrGreaterThanPipe
+                        | Token::OutErrGreaterThanPipe
+                        | Token::OutGreaterThan
+                        | Token::OutErrGreaterThan
+                        | Token::ErrGreaterThan
+                        | Token::ErrGreaterGreaterThan
+                        | Token::OutGreaterGreaterThan
+                        | Token::OutErrGreaterGreaterThan
+                )
+        })
     }
 
     pub fn continue_statement(&mut self) -> NodeId {
@@ -2825,7 +3712,8 @@ impl Parser {
     }
 
     pub fn is_simple_expression(&mut self) -> bool {
-        self.is_string()
+        self.is_negative_number()
+            || self.is_string()
             || self.is_int()
             || self.is_float()
             || self.is_lcurly()
@@ -2838,6 +3726,16 @@ impl Parser {
             || self.is_keyword(b"null")
             || self.is_name()
             || self.is_caret()
+    }
+
+    fn is_negative_number(&self) -> bool {
+        if self.tokens.peek_token() != Token::Dash {
+            return false;
+        }
+        let end = self.tokens.peek_span().end;
+        self.tokens.peek_ahead(1).is_some_and(|(token, span)| {
+            matches!(token, Token::Int | Token::Float) && span.start == end
+        })
     }
 
     pub fn error_on_node(&mut self, message: impl Into<String>, node_id: NodeId) {

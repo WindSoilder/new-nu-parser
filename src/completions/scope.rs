@@ -3,7 +3,7 @@
 use super::{CompletionAnalysis, CompletionSession, SessionVariable};
 use crate::{compiler::Compiler, id::NodeId, parser::AstNode};
 use nu_protocol::Type;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 pub(crate) struct VisibleVariable {
@@ -12,6 +12,11 @@ pub(crate) struct VisibleVariable {
 
 pub(crate) struct VisibleSymbols {
     pub commands: BTreeMap<String, NodeId>,
+    pub runtime_commands: BTreeMap<String, nu_protocol::Signature>,
+    pub hidden_commands: BTreeSet<String>,
+    pub modules: BTreeMap<String, super::modules::ModuleHint>,
+    pub overlays: BTreeSet<String>,
+    pub active_overlays: BTreeSet<String>,
     pub variables: BTreeMap<String, VisibleVariable>,
 }
 
@@ -35,6 +40,11 @@ pub(crate) fn visible_in(
 ) -> VisibleSymbols {
     let mut result = VisibleSymbols {
         commands: BTreeMap::new(),
+        runtime_commands: BTreeMap::new(),
+        hidden_commands: BTreeSet::new(),
+        modules: BTreeMap::new(),
+        overlays: BTreeSet::new(),
+        active_overlays: BTreeSet::new(),
         variables: session
             .variables
             .iter()
@@ -48,10 +58,57 @@ pub(crate) fn visible_in(
             })
             .collect(),
     };
+    let mut modules = super::modules::cached(session);
+    let mut overlays = super::overlays::OverlayHints::new(session);
+    if let Some((engine, _)) = &session.runtime {
+        result.overlays = engine
+            .scope
+            .overlays
+            .iter()
+            .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
+            .collect();
+        result.active_overlays = engine
+            .scope
+            .active_overlays
+            .iter()
+            .map(|id| String::from_utf8_lossy(&engine.scope.overlays[id.get()].0).into_owned())
+            .collect();
+    }
     for &context in contexts {
         match *compiler.get_node(context) {
             AstNode::Block(block) => {
-                for &node in &compiler.blocks[block.get()].nodes {
+                for &original in &compiler.blocks[block.get()].nodes {
+                    let node = crate::modules::declaration(compiler, original);
+                    if compiler.get_span(original).start < cursor {
+                        if let AstNode::Module {
+                            name,
+                            block: Some(body),
+                        } = *compiler.get_node(node)
+                        {
+                            if let Some(name) = name_text(compiler, name) {
+                                let hint = super::modules::inline(
+                                    compiler,
+                                    name.clone(),
+                                    body,
+                                    &modules,
+                                    0,
+                                );
+                                modules.insert(name, hint);
+                            }
+                        }
+                        if compiler.get_span(original).end <= cursor {
+                            super::modules::apply(compiler, node, &mut modules, &mut result);
+                            if contexts.iter().any(|context| {
+                                matches!(
+                                    compiler.get_node(*context),
+                                    AstNode::Def { .. } | AstNode::Closure { .. }
+                                )
+                            }) {
+                                overlays.preserve_lexical(&result);
+                            }
+                            overlays.apply(compiler, node, &modules, &mut result, session);
+                        }
+                    }
                     match *compiler.get_node(node) {
                         AstNode::Def { name, .. }
                         | AstNode::Extern { name, .. }
@@ -65,6 +122,11 @@ pub(crate) fn visible_in(
                             ty,
                             initializer,
                             ..
+                        }
+                        | AstNode::Const {
+                            variable_name,
+                            ty,
+                            initializer,
                         } if compiler.get_span(initializer).end <= cursor
                             && compiler.get_span(node).start < cursor
                             && !contexts.contains(&node) =>
@@ -90,6 +152,9 @@ pub(crate) fn visible_in(
                         }
                         _ => {}
                     }
+                    if compiler.get_span(original).end <= cursor {
+                        overlays.record(compiler, node, &result);
+                    }
                 }
             }
             AstNode::Def { params, block, .. } => add_params(
@@ -109,6 +174,32 @@ pub(crate) fn visible_in(
                 cursor,
                 &mut result,
             ),
+            AstNode::Where { predicate }
+                if matches!(compiler.get_node(predicate), AstNode::Variable) =>
+            {
+                // A still-edited `$i` may become `$it` (a row predicate) or
+                // another variable (a closure operand) when completed.
+                result.variables.insert(
+                    "it".into(),
+                    VisibleVariable {
+                        metadata: SessionVariable {
+                            ty: Type::Any,
+                            value: None,
+                        },
+                    },
+                );
+            }
+            AstNode::RowCondition { block, .. } if contexts.contains(&block) => {
+                result.variables.insert(
+                    "it".into(),
+                    VisibleVariable {
+                        metadata: SessionVariable {
+                            ty: Type::Any,
+                            value: None,
+                        },
+                    },
+                );
+            }
             AstNode::For {
                 variable, block, ..
             } if contexts.contains(&block) => {
@@ -124,6 +215,7 @@ pub(crate) fn visible_in(
             _ => {}
         }
     }
+    result.modules = modules;
     result
 }
 

@@ -46,14 +46,15 @@ file_redirection
 ## Declarations, modules, and overlays
 
 ```text
-declaration    → let_decl | mut_decl | const_decl | def_decl | extern_decl
+declaration    → let_decl | mut_decl | const_decl | type_alias_decl | def_decl | extern_decl
                | alias_decl | module_decl | use_decl | source_decl
                | export_decl | export_env_decl | hide_decl | overlay_decl
                | plugin_use_decl ;
 
 let_decl        → "let" binding "=" pipeline_or_expression ;
 mut_decl        → "mut" binding "=" pipeline_or_expression ;
-const_decl      → "const" binding "=" expression ;
+const_decl      → "const" binding "=" pipeline_or_expression ;
+type_alias_decl → "type" IDENTIFIER "=" typename ;
 binding        → variable_decl type_annotation? ;
 variable_decl   → "$"? IDENTIFIER ;
 
@@ -68,25 +69,46 @@ alias_decl       → "alias" command_name "=" pipeline ;
 
 module_decl     → "module" module_name block | "module" module_path ;
 use_decl        → "use" import_pattern ;
-source_decl     → ("source" | "source-env") expression ;
-export_decl     → "export" exportable_declaration ;
+source_decl     → ("source" | "source-env") argument ;
+run_expression  → "run" ("--full-reparse" | "-f")? "--"? argument argument* ;
+export_decl     → "export" (exportable_declaration | "--help" | "-h")? ;
 exportable_declaration
                → def_decl | extern_decl | alias_decl | const_decl | module_decl
-               | use_decl ;
+               | type_alias_decl | use_decl ;
 export_env_decl  → "export-env" block ;
 hide_decl       → "hide" import_pattern ;
 
-plugin_use_decl  → "plugin" "use" expression ;
-overlay_decl    → "overlay" overlay_action ;
-overlay_action  → "use" "--prefix"* import_pattern ("as" command_name)?
+plugin_use_decl  → "plugin" "use" plugin_import_operand?
+                  ("--plugin-config" ("="? plugin_import_operand))? ;
+plugin_import_operand → expression ;
+overlay_decl    → "overlay" (overlay_action | "--help" | "-h")? ;
+overlay_action  → "use" overlay_use_option* argument ("as" argument)? overlay_use_option*
                | "hide" overlay_hide_option* command_name? overlay_hide_option*
-               | "new" command_name
-               | "list" ;
+               | "new" ("--reload" | "-r")* argument ("--reload" | "-r")* ;
+overlay_use_option → "--prefix" | "-p" | "--reload" | "-r" ;
 overlay_hide_option
-               → "--keep-custom" | "--keep-env" list ;
+               → "--keep-custom" | "-k" | ("--keep-env" | "-e") argument ;
 ```
 
 ## Statements and command calls
+
+`const`, `type`, and `plugin use` have dedicated local AST forms. Constant
+evaluation uses prior constant bindings and const-capable builtin adapters,
+not ordinary runtime values. Type aliases capture the type scope at their
+declaration and may appear in nested annotations. Plugin imports require the `plugin`
+feature and preparation before resolution; a local multiword command named
+`plugin use` retains the existing ordinary-call shadowing behavior. The plugin
+registry flag may also precede the import operand, and `--help`/`-h` does not
+load a registry. `module`, `use`, `hide`, `export`, and `export-env` now have
+local AST nodes and ordered preparation/resolution. Export modifiers wrap their
+existing declaration nodes; attributes before `export def` are preserved.
+Inline modules accept declarations/imports, file modules use the bounded source
+loader, and import patterns select public commands/constants/types/submodules.
+Environment blocks run on activation, with standalone `export-env` executing at
+its site. Top-level export wrappers are accepted. Overlay actions now have local
+AST nodes and ordered lexical/committed scope effects. `overlay list` is an
+ordinary runtime call. This is a surface description, not complete upstream
+behavior parity.
 
 ```text
 assignment     → cell_ref assign_op pipeline ;
@@ -157,12 +179,42 @@ power          → unary ("**" power)? ;  // right-associative
 unary          → ("not" | "+" | "-") unary | postfix ;
 postfix        → simple_expression cell_path? ;
 
-simple_expression → if_expression | try_expression | match_expression
+simple_expression → if_expression | try_expression | match_expression | exit_expression
+               | collect_expression | where_expression
                | literal | variable | cell_path_literal | table | list | closure
                | record | block | subexpression ;
 subexpression  → "(" statement_sequence? ")" ;
 block          → "{" statement_sequence? "}" ;
+exit_expression → "exit" ("--abort" expression? | expression "--abort"?)? ;
+collect_expression
+               → "collect" ("--keep-env" closure_operand? | closure_operand "--keep-env"?)? ;
+where_expression
+               → "where" (closure_operand | row_condition) ;
+closure_operand → closure | variable cell_path? | subexpression ;
+row_condition  → row_expression ;
+row_expression → row_operand (row_operator row_operand)* ;
+row_operand    → "not" row_expression | simple_expression ;
+row_operator   → compare_op | "+" | "-" | "*" | "/" | "//" | "mod" | "**"
+               | "and" | "xor" | "or" ;
 ```
+
+`collect` and `where` are implemented as dedicated local forms. `collect`
+checks deferred stream statuses before invoking its optional closure once.
+`where` parses row expressions with the normal binary precedence, with `not`
+binding more tightly than logical conjunction/disjunction and less tightly
+than comparisons. Bare fields in operator-left/logical positions refer to an
+implicit row parameter; comparison right sides stay values. Explicit closures
+and closure variables do not gain that parameter. Parenthesized expressions
+use ordinary expression parsing, without bare-field expansion. Empty braces
+in these closure positions denote an empty closure rather than a record.
+
+`exit` is implemented as dedicated local syntax. It accepts at most one integer
+expression and one `--abort` flag, in either order. It is non-returning unless
+the interactive runtime warns about live jobs and defers exit. Local command
+declarations cannot use `exit` or a multiword name beginning with `exit`;
+words such as `exit-status`, data strings/record keys, and explicit external
+calls with `^exit` remain available. Unlike the upstream builtin, this local
+form is reserved syntax.
 
 ## Values, collections, and paths
 
@@ -248,7 +300,7 @@ in_out_types    → ":" "[" in_out_type (separator? in_out_type)* separator? "]"
                | ":" in_out_type ;
 in_out_type      → typename "->" typename ;
 type_annotation → ":" typename ("@" command_name)? ;
-typename       → "record" "<" record_type_field ("," record_type_field)* ","? ">" "?"?
+typename       → ("record" | "table") "<" (record_type_field ("," record_type_field)* ","?)? ">" "?"?
                | IDENTIFIER type_args? "?"? ;
 type_args      → "<" typename ("," typename)* ","? ">" ;
 record_type_field
@@ -340,8 +392,10 @@ source order.
 - `source`, `source-env`, `use`, `overlay use`, and `plugin use` require arguments
   that the parser can resolve without ordinary runtime evaluation. Where Nushell
   permits computed inputs, they must be constant-evaluable.
-- Resolve the module/script/plugin during parsing, parse its contents or signatures,
-  and merge the resulting declarations into the appropriate parse-time scope.
+- After syntax construction, strict preparation resolves module/script/plugin
+  paths and locally parses file contents or imports signatures. Ordered resolution
+  introduces declarations in the appropriate lexical scope. Editing requests
+  inspect inline/cached metadata without preparing files or executing commands.
 - `hide` and `overlay hide` operate on names/overlays that are known in that scope.
 - Context checks are semantic: for example, `export` forms are valid only where the
   module/export context allows them.
@@ -365,8 +419,31 @@ use $"($root)/tools.nu" *
 This separation is required by Nushell's parse-then-evaluate execution model and its
 restricted parse-time constant evaluation.
 
+The local `source`, `source-env`, and `run` forms require a constant string path
+or `null`. Source preparation precedes binding and uses the referring file's
+directory, shell cwd, then visible constant/stack `NU_LIB_DIRS`. `source` extends
+the caller's lexical scope at its statement; `source-env` isolates declarations
+and propagates environment changes. `run` isolates declarations and environment,
+passes pipeline input, and invokes `def main` when present. Its options stop at
+the path, so later flags bind to main. `--full-reparse`/`-f` before the path
+selects local runtime compilation instead of the prepared body. `null` is a
+no-op for sourcing and input passthrough for `run`. File variables are restored
+on success, error, and exit. Cycles, 64-file nesting, and files over 16 MiB are
+rejected. Editing parses the same syntax without opening files. Keyword help,
+main subcommands, and declaration options are not implemented.
+
 ## Deliberate omissions
 
 This document does not enumerate every built-in command. Built-ins and subcommands
 are accepted by `internal_call`/`command_name`; their command-specific signatures and
 semantics belong in the command registry, not the grammar.
+
+Overlay use options are `--prefix`/`-p` and `--reload`/`-r`; overlay new accepts
+`--reload`/`-r`. Options may precede or follow the operand. Overlay hide accepts
+`--keep-custom`/`-k` and `--keep-env`/`-e` followed by an expression evaluating to
+a string list. `as` introduces a constant rename. Use accepts `null` as a no-op;
+new/use/hide names otherwise require compile-time strings. The default overlay
+cannot be hidden, and reactivation must retain its prefix/rename identity.
+Changed file overlays are loaded only during strict preparation and use local
+IR environment blocks at runtime. General keyword help and aliases of these
+actions remain unsupported.

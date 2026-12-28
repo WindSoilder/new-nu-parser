@@ -79,13 +79,14 @@ fn custom_commands_persist_through_engine_registration() {
 }
 
 #[test]
-fn aliases_are_scoped_to_the_submitting_buffer_for_now() {
+fn aliases_persist_through_native_runtime_registration() {
     let mut host = ReplHost::new().expect("runtime context");
     host.submit("alias say = print").expect("alias");
-    let error = host
-        .submit("say hello")
-        .expect_err("alias is not runtime-registered yet");
-    assert!(matches!(error.stage, "resolve" | "runtime"));
+    assert_eq!(
+        host.submit("say hello").expect("persisted alias"),
+        SubmissionOutcome::Executed
+    );
+    assert!(host.engine().find_decl(b"say", &[]).is_some());
 }
 
 #[test]

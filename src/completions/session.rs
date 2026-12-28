@@ -112,7 +112,7 @@ impl CompletionSession {
         }
         let working_set = StateWorkingSet::new(engine);
         for name in working_set.list_variables() {
-            let Some(id) = working_set.find_variable(name) else {
+            let Some(id) = crate::overlays::visible_variable(engine, name) else {
                 continue;
             };
             if stack.deletions.contains(&id) || stack.parent_deletions.contains(&id) {
@@ -179,11 +179,11 @@ impl CompletionSession {
             .collect();
         fresh.runtime_variables.clone_from(&self.runtime_variables);
         for (name, id) in &self.runtime_variables {
-            let visible = StateWorkingSet::new(engine).find_variable(name.as_bytes());
+            let visible = crate::overlays::visible_variable(engine, name.as_bytes());
             if id.get() >= engine.num_vars()
                 || stack.deletions.contains(id)
                 || stack.parent_deletions.contains(id)
-                || visible.is_some_and(|visible| visible != *id)
+                || visible != Some(*id)
             {
                 fresh.runtime_variables.remove(name);
                 continue;
@@ -249,7 +249,7 @@ impl CompletionSession {
         }
         // Validate mappings before changing any retained state.
         for frame in compiler.scope.iter().filter(|frame| frame.node_id == root) {
-            for node in frame.variables.values() {
+            for (binding_name, node) in &frame.variables {
                 let id = compiler
                     .var_resolution
                     .get(node)
@@ -258,18 +258,17 @@ impl CompletionSession {
                 if id.get() >= engine.num_vars() {
                     return Err("Submission variable is not registered in this engine".into());
                 }
+                let local = compiler.var_resolution[node];
+                if compiler.prebound_variables.get(&local) == Some(id) {
+                    continue;
+                }
                 let variable = engine.get_var(*id);
                 if variable.declaration_span != bindings.span(compiler.get_span(*node))
                     || variable
                         .name
                         .as_deref()
                         .map(|name| name.strip_prefix(b"$").unwrap_or(name))
-                        != Some(
-                            compiler
-                                .get_span_contents(*node)
-                                .strip_prefix(b"$")
-                                .unwrap_or(compiler.get_span_contents(*node)),
-                        )
+                        != Some(binding_name.strip_prefix(b"$").unwrap_or(binding_name))
                 {
                     return Err(
                         "Submission variable mapping belongs to a different declaration".into(),

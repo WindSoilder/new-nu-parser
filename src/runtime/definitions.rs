@@ -4,7 +4,7 @@ use crate::{
     compiler::Compiler,
     errors::SourceError,
     id::NodeId,
-    ir_generator::{IrGenerator, literal, source_error},
+    ir_generator::{IrGenerator, source_error},
     parser::AstNode,
     resolver::Decl,
 };
@@ -41,9 +41,15 @@ pub(super) fn register(
                 ..
             } => (Some(*params), *block, *env, field_name(compiler, *name)),
             AstNode::Closure { params, block } => (*params, *block, false, "closure".into()),
+            AstNode::RowCondition { block, .. } => (None, *block, false, "row condition".into()),
             _ => continue,
         };
-        let signature = signature(compiler, bindings, params, name).map_err(|e| vec![e])?;
+        let mut signature = signature(compiler, bindings, params, name).map_err(|e| vec![e])?;
+        if let AstNode::RowCondition { row, .. } = ast {
+            let mut parameter = PositionalArg::new("it", SyntaxShape::Any);
+            parameter.var_id = Some(bindings.variables[&compiler.var_resolution[row]]);
+            signature.required_positional.push(parameter);
+        }
         let mut block = Block::new();
         block.signature = Box::new(signature);
         block.redirect_env = env;
@@ -169,40 +175,18 @@ pub(super) fn register(
         generator.generate_root(body);
         working_set.get_block_mut(id).ir_block = Some(generator.finish()?);
     }
-    // Local declarations are allocated after plugin preparation. Restore the
-    // resolver's final root imports so registration order does not change what
-    // the next REPL submission sees when an import shadows a local definition.
-    if let Some(root) = compiler.root {
-        let imports = compiler
-            .scope
-            .iter()
-            .filter(|frame| frame.node_id == root)
-            .flat_map(|frame| &frame.runtime_commands)
-            .filter_map(|(name, builtin)| {
-                bindings.builtins.get(builtin).map(|id| (name.clone(), *id))
-            })
-            .collect();
-        working_set.use_decls(imports);
-    }
     Ok(())
 }
 
 fn add_declaration(
-    compiler: &Compiler,
+    _compiler: &Compiler,
     working_set: &mut StateWorkingSet<'_>,
-    node: NodeId,
+    _node: NodeId,
     command: Box<dyn nu_protocol::engine::Command>,
 ) -> DeclId {
-    let top_level = compiler
-        .root
-        .is_some_and(|root| compiler.get_block(root).nodes.contains(&node));
-    if !top_level {
-        working_set.enter_scope();
-    }
+    working_set.enter_scope();
     let id = working_set.add_decl(command);
-    if !top_level {
-        working_set.exit_scope();
-    }
+    working_set.exit_scope();
     id
 }
 
@@ -215,14 +199,34 @@ pub(super) fn scope_bindings(
         span: Some(bindings.span(compiler.get_span(body))),
         ..Default::default()
     };
-    for frame in compiler.scope.iter().filter(|frame| frame.node_id == body) {
+    let mut frames = vec![];
+    if let Some((index, _)) = compiler
+        .scope
+        .iter()
+        .enumerate()
+        .find(|(_, frame)| frame.node_id == body)
+    {
+        let mut current = Some(crate::id::ScopeId::new(index));
+        while let Some(id) = current {
+            frames.push(&compiler.scope[id.get()]);
+            current = compiler.scope[id.get()].parent;
+        }
+    }
+    for frame in frames.into_iter().rev() {
         for (name, builtin) in &frame.runtime_commands {
             if let Some(id) = bindings.builtins.get(builtin) {
-                result.decls.insert(name.clone(), *id);
+                if !frame.hidden.runtime_commands.contains(id) {
+                    result.decls.insert(name.clone(), *id);
+                }
             }
         }
         for (name, node) in &frame.decls {
-            if frame.runtime_commands.contains_key(name) {
+            if frame.runtime_commands.contains_key(name)
+                || compiler
+                    .decl_resolution
+                    .get(node)
+                    .is_some_and(|id| frame.hidden.local_commands.contains(id))
+            {
                 continue;
             }
             if let Some(id) = compiler
@@ -231,6 +235,27 @@ pub(super) fn scope_bindings(
                 .and_then(|id| bindings.declarations.get(id))
             {
                 result.decls.insert(name.clone(), *id);
+            }
+        }
+        for (name, node) in &frame.modules {
+            if let Some(id) = bindings.modules.get(node) {
+                result.modules.insert(name.clone(), *id);
+            }
+        }
+        for id in &frame.hidden.used_runtime_commands {
+            result.visibility.use_decl_id(id);
+        }
+        for id in &frame.hidden.used_local_commands {
+            if let Some(id) = bindings.declarations.get(id) {
+                result.visibility.use_decl_id(id);
+            }
+        }
+        for id in &frame.hidden.runtime_commands {
+            result.visibility.hide_decl_id(id);
+        }
+        for id in &frame.hidden.local_commands {
+            if let Some(id) = bindings.declarations.get(id) {
+                result.visibility.hide_decl_id(id);
             }
         }
     }
@@ -439,61 +464,19 @@ pub(super) fn constant(
     bindings: &RuntimeBindings,
     node: NodeId,
 ) -> Result<Value, SourceError> {
-    let span = bindings.span(compiler.get_span(node));
-    let text = compiler.node_as_str(node);
-    let fail = |message| source_error(node, message);
-    Ok(match *compiler.get_node(node) {
-        AstNode::Int => Value::int(literal::integer(text).map_err(fail)?, span),
-        AstNode::Float => Value::float(literal::float(text).map_err(fail)?, span),
-        AstNode::True => Value::bool(true, span),
-        AstNode::False => Value::bool(false, span),
-        AstNode::Null => Value::nothing(span),
-        AstNode::String | AstNode::Name => {
-            Value::string(literal::string(text).map_err(fail)?, span)
-        }
-        AstNode::RawString => Value::string(literal::raw_string(text).map_err(fail)?, span),
-        AstNode::List(id) => Value::list(
-            compiler.lists[id.get()]
-                .items
-                .iter()
-                .map(|node| constant(compiler, bindings, *node))
-                .collect::<Result<_, _>>()?,
-            span,
-        ),
-        AstNode::Record(id) => Value::record(
-            compiler.records[id.get()]
-                .pairs
-                .iter()
-                .map(|(key, value)| {
-                    Ok((
-                        field_name(compiler, *key),
-                        constant(compiler, bindings, *value)?,
-                    ))
-                })
-                .collect::<Result<_, SourceError>>()?,
-            span,
-        ),
-        AstNode::Block(id) if compiler.blocks[id.get()].nodes.len() == 1 => {
-            constant(compiler, bindings, compiler.blocks[id.get()].nodes[0])?
-        }
-        AstNode::BinaryOp { lhs, op, rhs } => {
-            let lhs = constant(compiler, bindings, lhs)?;
-            let rhs = constant(compiler, bindings, rhs)?;
-            match compiler.get_node(op) {
-                AstNode::Plus => lhs.add(span, &rhs, span),
-                AstNode::Minus => lhs.sub(span, &rhs, span),
-                AstNode::Multiply => lhs.mul(span, &rhs, span),
-                AstNode::Divide => lhs.div(span, &rhs, span),
-                _ => {
-                    return Err(fail(
-                        "Unsupported operator in constant parameter default".into(),
-                    ));
-                }
-            }
-            .map_err(|error| fail(error.to_string()))?
-        }
-        _ => return Err(fail("Parameter defaults must be constant values".into())),
-    })
+    let mut value = crate::const_eval::evaluate(
+        compiler,
+        node,
+        &compiler.var_resolution,
+        &compiler.constants,
+        &compiler.call_resolution,
+    )?;
+    let _ = value.recurse_mut::<std::convert::Infallible>(&mut |child| {
+        let span = child.span();
+        child.set_span(bindings.span(crate::compiler::Span::new(span.start, span.end)));
+        Ok(())
+    });
+    Ok(value)
 }
 
 fn captures(
@@ -501,11 +484,12 @@ fn captures(
     bindings: &RuntimeBindings,
     bodies: &[(NodeId, NodeId, BlockId)],
 ) -> Result<HashMap<NodeId, Vec<VarId>>, SourceError> {
-    let definitions: HashMap<_, _> = (0..compiler.variables.len())
-        .map(|i| {
-            let var = VarId::new(i);
-            (var, compiler.get_span(bindings.variable_definitions[&var]))
-        })
+    // Only named/resolved variables can participate in captures. An arena may
+    // retain unused slots after preparation rewrites a synthetic binding.
+    let definitions: HashMap<_, _> = bindings
+        .variable_definitions
+        .iter()
+        .map(|(var, node)| (*var, compiler.get_span(*node)))
         .collect();
     let owned = |node: NodeId, body: NodeId, var: VarId| {
         let a = compiler.get_span(body);
@@ -520,6 +504,7 @@ fn captures(
                     let p = compiler.get_span(*params);
                     p.start <= d.start && d.end <= p.end
                 }
+                AstNode::RowCondition { row, .. } => compiler.var_resolution.get(row) == Some(&var),
                 _ => false,
             }
     };

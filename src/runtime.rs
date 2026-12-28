@@ -3,9 +3,13 @@
 //! Runtime `Block`s are metadata envelopes: their bodies live exclusively in
 //! `ir_block`, with empty AST pipelines. No Nushell `Expression` is constructed.
 
+mod aliases;
 mod attributes;
 mod definitions;
 mod external;
+mod modules;
+mod overlays;
+mod sources;
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -37,6 +41,10 @@ pub struct RuntimeBindings {
     pub blocks: HashMap<NodeId, BlockId>,
     pub scopes: HashMap<NodeId, Arc<nu_protocol::engine::ScopeBindings>>,
     pub sources: Vec<SourceMapping>,
+    pub import_commands: HashMap<NodeId, DeclId>,
+    pub modules: HashMap<NodeId, nu_protocol::ModuleId>,
+    pub type_aliases: HashMap<NodeId, nu_protocol::TypeAliasId>,
+    pub source_commands: HashMap<NodeId, DeclId>,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +69,15 @@ impl RuntimeBindings {
                     }
                 })
                 .or_insert(node);
+        }
+        // Included files are appended after their uses. Arena order therefore
+        // cannot identify declaration sites; scope bindings retain the actual anchors.
+        for frame in &compiler.scope {
+            for node in frame.variables.values() {
+                if let Some(variable) = compiler.var_resolution.get(node) {
+                    self.variable_definitions.insert(*variable, *node);
+                }
+            }
         }
         for (index, variable) in compiler.variables.iter().enumerate() {
             let local = VarId::new(index);
@@ -103,7 +120,31 @@ impl RuntimeBindings {
                 && let Some(definition) = definition
                 && let Some(variable) = working_set.get_variable_mut(runtime)
             {
-                let name = compiler.get_span_contents(definition);
+                let bound_name = compiler
+                    .scope
+                    .iter()
+                    .filter(|f| Some(f.node_id) == compiler.root)
+                    .flat_map(|f| &f.variables)
+                    .find(|(_, node)| compiler.var_resolution.get(node) == Some(&local))
+                    .map(|(name, _)| name.as_slice())
+                    .or_else(|| {
+                        compiler
+                            .scope
+                            .iter()
+                            .flat_map(|f| &f.variables)
+                            .find(|(_, node)| compiler.var_resolution.get(node) == Some(&local))
+                            .map(|(name, _)| name.as_slice())
+                    });
+                let name = if let Some(name) = bound_name {
+                    name
+                } else if matches!(
+                    compiler.get_node(definition),
+                    crate::parser::AstNode::RowReference
+                ) {
+                    b"it".as_slice()
+                } else {
+                    compiler.get_span_contents(definition)
+                };
                 variable.name = Some(if name.starts_with(b"$") {
                     name.to_vec()
                 } else {
@@ -111,6 +152,29 @@ impl RuntimeBindings {
                 });
             }
             self.variables.insert(local, runtime);
+            if let Some(value) = compiler.constants.get(&local)
+                && !compiler.prebound_variables.contains_key(&local)
+            {
+                let mut value = value.clone();
+                let _ = value.recurse_mut::<std::convert::Infallible>(&mut |child| {
+                    let span = child.span();
+                    child.set_span(self.span(SourceSpan::new(span.start, span.end)));
+                    Ok(())
+                });
+                working_set.set_variable_const_val(runtime, value);
+            }
+        }
+        if let Some(root) = compiler.root {
+            for frame in compiler.scope.iter().filter(|frame| frame.node_id == root) {
+                for (name, node) in &frame.variables {
+                    if let Some(local) = compiler.var_resolution.get(node)
+                        && (compiler.constants.contains_key(local)
+                            || working_set.find_variable(name).is_some())
+                    {
+                        working_set.insert_variable_into_scope(name.clone(), self.variables[local]);
+                    }
+                }
+            }
         }
     }
 
@@ -185,7 +249,15 @@ pub fn compile_with_bindings(
     let mut bindings = RuntimeBindings::register_sources(compiler, working_set)?;
     bindings.register_variables(compiler, working_set);
     bindings.builtins.clone_from(&compiler.runtime_commands);
+    sources::allocate(compiler, &mut bindings, working_set);
+    modules::allocate(compiler, &mut bindings, working_set);
+    overlays::allocate(compiler, &mut bindings, working_set);
+    aliases::allocate(compiler, &mut bindings, working_set);
     definitions::register(compiler, &mut bindings, working_set)?;
+    aliases::register(compiler, &mut bindings, working_set)?;
+    modules::register(compiler, &mut bindings, working_set)?;
+    sources::register(compiler, &mut bindings, working_set)?;
+    overlays::publish(compiler, &bindings, working_set)?;
     let mut generator = IrGenerator::with_bindings(compiler, &bindings);
     generator.generate_root(root);
     let ir = generator.finish()?;

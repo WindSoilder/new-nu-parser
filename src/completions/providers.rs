@@ -58,6 +58,18 @@ fn complete_response(
     let mut diagnostics = Vec::new();
     let visible = scope::visible(analysis, session);
     let resolved = metadata::resolve(analysis, &visible, session);
+    if let Some(candidates) = super::overlays::candidates(analysis, &visible) {
+        return CompletionResponse {
+            candidates,
+            diagnostics,
+        };
+    }
+    if let Some(candidates) = super::modules::import_candidates(analysis, &visible, session) {
+        return CompletionResponse {
+            candidates,
+            diagnostics,
+        };
+    }
     let mut suggestions = match analysis.site.kind {
         SiteKind::None => Vec::new(),
         SiteKind::Member => super::members::fetch(analysis, line, session, &visible),

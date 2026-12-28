@@ -142,11 +142,12 @@ pub struct Typechecker<'a> {
     pub errors: Vec<SourceError>,
     loop_depth: usize,
     return_types: Vec<TypeId>,
+    expanding_aliases: HashSet<TypeDeclId>,
 }
 
 impl<'a> Typechecker<'a> {
     pub fn new(compiler: &'a Compiler) -> Self {
-        Self {
+        let mut checker = Self {
             compiler,
             types: vec![
                 // The order must be the same as with the xxx_TYPE constants above
@@ -186,7 +187,13 @@ impl<'a> Typechecker<'a> {
             errors: vec![],
             loop_depth: 0,
             return_types: vec![],
+            expanding_aliases: HashSet::new(),
+        };
+        for (local, value) in &compiler.constants {
+            let ty = checker.import_runtime_type(&value.get_type());
+            checker.variable_types[local.get()] = ty;
         }
+        checker
     }
 
     pub fn to_types(self) -> Types {
@@ -239,10 +246,8 @@ impl<'a> Typechecker<'a> {
 
     /// Typecheck AST nodes, starting from the last node
     pub fn typecheck(&mut self) {
-        if !self.compiler.ast_nodes.is_empty() {
-            let last = self.compiler.ast_nodes.len() - 1;
-            let last_node_id = NodeId::new(last);
-            self.typecheck_node(last_node_id);
+        if let Some(root) = self.compiler.root {
+            self.typecheck_node(root);
 
             for i in 0..self.type_vars.len() {
                 let var = &self.type_vars[i];
@@ -328,6 +333,7 @@ impl<'a> Typechecker<'a> {
         let block = self.compiler.get_block(node_id);
         // Header pass makes parameter and explicit output types available to forward calls.
         for &inner in &block.nodes {
+            let inner = crate::modules::declaration(self.compiler, inner);
             if let AstNode::Def {
                 name,
                 params,
@@ -379,6 +385,44 @@ impl<'a> Typechecker<'a> {
 
     fn typecheck_stmt(&mut self, node_id: NodeId) {
         match self.compiler.ast_nodes[node_id.get()] {
+            AstNode::Overlay(action) => {
+                if let crate::parser::OverlayAction::Hide {
+                    keep_env: Some(value),
+                    ..
+                } = action
+                {
+                    self.typecheck_expr(value, TOP_TYPE);
+                }
+                if let Some(source) = self.compiler.prepared_sources.get(&node_id) {
+                    self.typecheck_node(source.root);
+                }
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Module { block, .. } => {
+                if let Some(body) =
+                    block.or_else(|| self.compiler.prepared_sources.get(&node_id).map(|s| s.root))
+                {
+                    self.typecheck_node(body);
+                }
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Use { .. } => {
+                if let Some(source) = self.compiler.prepared_sources.get(&node_id) {
+                    self.typecheck_node(source.root);
+                }
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::Hide { .. } | AstNode::Export(None) => {
+                self.set_node_type_id(node_id, NONE_TYPE)
+            }
+            AstNode::Export(Some(inner)) => {
+                self.typecheck_stmt(inner);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
+            AstNode::ExportEnv { block } => {
+                self.typecheck_node(block);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
             AstNode::Statement(inner) => {
                 self.typecheck_expr(inner, TOP_TYPE);
                 self.set_node_type_id(
@@ -401,6 +445,17 @@ impl<'a> Typechecker<'a> {
                 initializer,
                 is_mutable: _,
             } => self.typecheck_let(variable_name, ty, initializer, node_id),
+            AstNode::Const {
+                variable_name,
+                ty,
+                initializer,
+            } => {
+                self.typecheck_let(variable_name, ty, initializer, node_id);
+            }
+            AstNode::TypeAlias { ty, .. } => {
+                self.typecheck_type(ty);
+                self.set_node_type_id(node_id, NONE_TYPE);
+            }
             AstNode::Def {
                 name,
                 params,
@@ -480,8 +535,65 @@ impl<'a> Typechecker<'a> {
     fn typecheck_expr(&mut self, node_id: NodeId, expected: TypeId) -> TypeId {
         let error_count = self.errors.len();
         let ty_id = match self.compiler.ast_nodes[node_id.get()] {
-            AstNode::Block(_) => self.typecheck_block(node_id, expected),
+            AstNode::Source { .. } | AstNode::Run { .. } => {
+                if let Some(source) = self.compiler.prepared_sources.get(&node_id) {
+                    self.typecheck_node(source.root);
+                }
+                if let AstNode::Run { arguments, .. } = self.compiler.ast_nodes[node_id.get()] {
+                    let arguments = &self.compiler.calls[arguments.get()].parts;
+                    if self.compiler.call_resolution.contains_key(&node_id) {
+                        self.typecheck_call(arguments, node_id);
+                    } else {
+                        for &argument in arguments.iter().skip(1) {
+                            if !matches!(
+                                self.compiler.get_node(argument),
+                                AstNode::FlagLong(_)
+                                    | AstNode::FlagShort(_)
+                                    | AstNode::FlagShortGroup(_)
+                            ) {
+                                self.typecheck_expr(argument, TOP_TYPE);
+                            }
+                        }
+                    }
+                }
+                ANY_TYPE
+            }
+            AstNode::Block(_) => {
+                let ty = self.typecheck_block(node_id, expected);
+                if ty == NONE_TYPE { NOTHING_TYPE } else { ty }
+            }
             AstNode::Null => NOTHING_TYPE,
+            AstNode::Collect { closure, .. } => {
+                if let Some(closure) = closure {
+                    self.typecheck_expr(closure, CLOSURE_TYPE);
+                }
+                ANY_TYPE
+            }
+            AstNode::Where { predicate } => {
+                self.typecheck_expr(predicate, CLOSURE_TYPE);
+                LIST_ANY_TYPE
+            }
+            AstNode::RowCondition { row, block } => {
+                self.variable_types[self.compiler.var_resolution[&row].get()] = ANY_TYPE;
+                self.set_node_type_id(row, ANY_TYPE);
+                let loop_depth = std::mem::replace(&mut self.loop_depth, 0);
+                let returns = std::mem::take(&mut self.return_types);
+                self.typecheck_expr(block, BOOL_TYPE);
+                self.return_types = returns;
+                self.loop_depth = loop_depth;
+                CLOSURE_TYPE
+            }
+            AstNode::RowReference => ANY_TYPE,
+            AstNode::Not(value) => {
+                self.typecheck_expr(value, BOOL_TYPE);
+                BOOL_TYPE
+            }
+            AstNode::Exit { code, .. } => {
+                if let Some(code) = code {
+                    self.typecheck_expr(code, INT_TYPE);
+                }
+                BOTTOM_TYPE
+            }
             AstNode::Int => INT_TYPE,
             AstNode::Float => FLOAT_TYPE,
             AstNode::True | AstNode::False => BOOL_TYPE,
@@ -726,7 +838,7 @@ impl<'a> Typechecker<'a> {
                     NONE_TYPE
                 }
             }
-            AstNode::Call(_) => {
+            AstNode::Call(_) | AstNode::PluginUse(_) => {
                 let parts = self.compiler.get_call(node_id).parts.clone();
                 self.typecheck_call(&parts, node_id)
             }
@@ -810,6 +922,11 @@ impl<'a> Typechecker<'a> {
                 | AstNode::String
                 | AstNode::RawString
                 | AstNode::Variable
+                | AstNode::RowReference
+                | AstNode::RowCondition { .. }
+                | AstNode::Collect { .. }
+                | AstNode::Where { .. }
+                | AstNode::Not(_)
                 | AstNode::List(_)
                 | AstNode::Record(_)
                 | AstNode::Table(_)
@@ -821,6 +938,10 @@ impl<'a> Typechecker<'a> {
                 | AstNode::Try { .. }
                 | AstNode::PipeElement { .. }
                 | AstNode::Call(_)
+                | AstNode::PluginUse(_)
+                | AstNode::Source { .. }
+                | AstNode::Run { .. }
+                | AstNode::Exit { .. }
                 | AstNode::Match(_)
                 | AstNode::StringInterp(_)
                 | AstNode::Range { .. }
@@ -1729,7 +1850,23 @@ impl<'a> Typechecker<'a> {
                 //     // type with completion
                 // } else {
                 if let Some(type_decl) = self.compiler.type_resolution.get(&name_id) {
-                    self.push_type(Type::Ref(*type_decl))
+                    let id = *type_decl;
+                    match self.compiler.type_decls[id.get()] {
+                        TypeDecl::Param(_) => self.push_type(Type::Ref(id)),
+                        TypeDecl::Alias(ty) => {
+                            if args_id.is_some() {
+                                self.error("Type aliases do not take type arguments", name_id);
+                            }
+                            if !self.expanding_aliases.insert(id) {
+                                self.error("Cyclic type alias", name_id);
+                                ERROR_TYPE
+                            } else {
+                                let expanded = self.typecheck_type(ty);
+                                self.expanding_aliases.remove(&id);
+                                expanded
+                            }
+                        }
+                    }
                 } else {
                     UNKNOWN_TYPE
                 }
@@ -2332,6 +2469,7 @@ impl<'a> Typechecker<'a> {
                 TypeDecl::Param(name_node) => {
                     String::from_utf8_lossy(self.compiler.get_span_contents(name_node)).to_string()
                 }
+                TypeDecl::Alias(ty) => format!("alias<{}>", self.compiler.node_as_str(ty)),
             },
             Type::Var(type_var_id) => {
                 let var = &self.type_vars[type_var_id.get()];

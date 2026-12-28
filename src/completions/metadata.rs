@@ -40,15 +40,21 @@ pub(crate) fn command_names(
         .keys()
         .map(|name| (String::from_utf8_lossy(name).into_owned(), String::new()))
         .collect();
-    for signature in compiler.builtin_signatures.values() {
-        names.insert(signature.name.clone(), signature.description.clone());
+    for (name, signature) in &visible.runtime_commands {
+        names.insert(name.clone(), signature.description.clone());
     }
     for (name, command) in &session.commands {
         names.insert(name.clone(), command.signature.description.clone());
     }
+    for &keyword in crate::keywords::DIRECT_FORMS {
+        names
+            .entry(keyword.to_owned())
+            .or_insert_with(|| "Language syntax".into());
+    }
     for name in visible.commands.keys() {
         names.insert(name.clone(), String::new());
     }
+    names.retain(|name, _| !visible.hidden_commands.contains(name));
     names
 }
 
@@ -117,7 +123,18 @@ fn resolve_parts(
                 }
                 _ => {}
             }
-        } else if let Some(command) = session.commands.get(&name) {
+        } else if let Some(signature) = visible.runtime_commands.get(&name) {
+            return Some(ResolvedCommand {
+                signature: signature.clone(),
+                head_parts: length,
+                prefix_args: vec![],
+                local_completions: BTreeMap::new(),
+            });
+        } else if let Some(command) = session
+            .commands
+            .get(&name)
+            .filter(|_| !visible.hidden_commands.contains(&name))
+        {
             let signature = session
                 .aliases
                 .get(&name)

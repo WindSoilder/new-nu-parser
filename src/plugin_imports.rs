@@ -50,10 +50,21 @@ fn prepare_impl(
     if !compiler.errors.is_empty() {
         return Err(compiler.errors.clone());
     }
+    if !compiler
+        .ast_nodes
+        .iter()
+        .any(|node| matches!(node, AstNode::PluginUse(_)))
+    {
+        return Ok(());
+    }
     let Some(root) = compiler.root else {
         return Ok(());
     };
+    let mut resolver = crate::resolver::Resolver::new(compiler);
+    resolver.resolve();
+    let constants = resolver.to_name_bindings();
     let mut preparation = Preparation {
+        constants,
         compiler,
         working_set,
         errors: Vec::new(),
@@ -70,6 +81,7 @@ fn prepare_impl(
 
 struct Preparation<'a, 'b, 'c> {
     compiler: &'a mut Compiler,
+    constants: crate::resolver::NameBindings,
     working_set: &'b mut StateWorkingSet<'c>,
     errors: Vec<SourceError>,
     local_commands: Vec<HashSet<String>>,
@@ -87,6 +99,7 @@ impl Preparation<'_, '_, '_> {
                 let locals = nodes
                     .iter()
                     .filter_map(|&node| {
+                        let node = crate::modules::declaration(self.compiler, node);
                         let name = match *self.compiler.get_node(node) {
                             AstNode::Def { name, .. } | AstNode::Extern { name, .. } => name,
                             AstNode::Alias { new_name, .. } => new_name,
@@ -111,18 +124,12 @@ impl Preparation<'_, '_, '_> {
                     self.walk(redirection, false, false);
                 }
             }
-            AstNode::Call(id) => {
-                let call = &self.compiler.calls[id.get()];
-                let is_import = !call.has_caret
-                    && !call.as_alias
-                    && call.parts.len() >= 2
-                    && self.compiler.node_as_str(call.parts[0]) == "plugin"
-                    && self.compiler.node_as_str(call.parts[1]) == "use"
-                    && !self
-                        .local_commands
-                        .iter()
-                        .rev()
-                        .any(|names| names.contains("plugin use"))
+            AstNode::PluginUse(id) => {
+                let is_import = !self
+                    .local_commands
+                    .iter()
+                    .rev()
+                    .any(|names| names.contains("plugin use"))
                     && self
                         .working_set
                         .find_decl(b"plugin use")
@@ -135,7 +142,10 @@ impl Preparation<'_, '_, '_> {
                         self.errors.push(error);
                     }
                 } else {
-                    for child in call.parts.clone() {
+                    // A local command named `plugin use` keeps its ordinary
+                    // command semantics; the parser still owns import syntax.
+                    self.compiler.ast_nodes[node.get()] = AstNode::Call(id);
+                    for child in self.compiler.calls[id.get()].parts.clone() {
                         self.walk(child, false, false);
                     }
                 }
@@ -256,17 +266,28 @@ impl Preparation<'_, '_, '_> {
     }
 
     fn constant_string(&self, node: NodeId) -> Result<String, SourceError> {
-        let result = match self.compiler.get_node(node) {
-            AstNode::Name | AstNode::String => literal::string(self.compiler.node_as_str(node)),
-            AstNode::RawString => literal::raw_string(self.compiler.node_as_str(node)),
-            _ => {
-                return Err(source_error(
-                    node,
-                    "plugin use requires literal name/path arguments; runtime expressions are not available during compilation",
-                ));
-            }
-        };
-        result.map_err(|error| source_error(node, error))
+        crate::const_eval::evaluate(
+            self.compiler,
+            node,
+            &self.constants.var_resolution,
+            &self.constants.constants,
+            &self.constants.call_resolution,
+        )
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .map_err(|error| source_error(node, error.to_string()))
+        })
+        .map_err(|error| {
+            source_error(
+                node,
+                format!(
+                    "plugin use requires constant or literal name/path arguments: {}",
+                    error.message
+                ),
+            )
+        })
     }
 
     fn plugin_directories(&self) -> Vec<PathBuf> {
@@ -305,7 +326,14 @@ impl Preparation<'_, '_, '_> {
 
 /// Children in source evaluation order. Blocks establish lexical import scopes.
 fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
+    if let Some(source) = compiler.prepared_sources.get(&node) {
+        return vec![source.root];
+    }
     match *compiler.get_node(node) {
+        AstNode::Module { block, .. } => block.into_iter().collect(),
+        AstNode::Overlay(action) => action.children(),
+        AstNode::Export(inner) => inner.into_iter().collect(),
+        AstNode::ExportEnv { block } => vec![block],
         AstNode::Def {
             attributes,
             params,
@@ -320,7 +348,11 @@ fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
         AstNode::Extern { params, .. } => vec![params],
         // Alias templates must not perform an import merely by being declared.
         AstNode::Alias { .. } => vec![],
-        AstNode::Let { initializer, .. } => vec![initializer],
+        AstNode::Let { initializer, .. } | AstNode::Const { initializer, .. } => vec![initializer],
+        AstNode::Collect { closure, .. } => closure.into_iter().collect(),
+        AstNode::Where { predicate } | AstNode::Not(predicate) => vec![predicate],
+        AstNode::RowCondition { block, .. } => vec![block],
+        AstNode::Call(id) => compiler.calls[id.get()].parts.clone(),
         AstNode::While { condition, block } => vec![condition, block],
         AstNode::For { range, block, .. } => vec![range, block],
         AstNode::Loop { block } => vec![block],
@@ -374,7 +406,7 @@ fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
         }
         AstNode::BinaryOp { lhs, rhs, .. } | AstNode::Range { lhs, rhs } => vec![lhs, rhs],
         AstNode::NamedValue { value, .. } => vec![value],
-        AstNode::Return(value) => value.into_iter().collect(),
+        AstNode::Return(value) | AstNode::Exit { code: value, .. } => value.into_iter().collect(),
         AstNode::Spread(value)
         | AstNode::MemberAccess { target: value, .. }
         | AstNode::OutRedirect { target: value, .. }

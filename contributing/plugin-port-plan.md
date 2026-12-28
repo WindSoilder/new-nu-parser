@@ -8,8 +8,8 @@ commands, batch and REPL startup options, local parse-time imports, and plugin
 dynamic completion. Tests drive this frontend and real sibling plugin binaries.
 The [README](../README.md#plugins) documents registration and usage.
 
-Imports currently accept literal name/path arguments. General constant-expression
-evaluation and Nushell module/overlay syntax remain frontend language work.
+Imports accept literal and constant-expression name/path arguments through a
+dedicated local AST form. Nushell module/overlay syntax remains frontend work.
 No personal registry is selected automatically; hosts choose a registry path.
 
 Validation completed with `-j 4` for every build/test command:

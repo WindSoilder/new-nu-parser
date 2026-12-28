@@ -1,3 +1,5 @@
+#[path = "resolver_overlays.rs"]
+mod overlay_resolution;
 use crate::protocol::{CustomInfo, Declaration, DeclarationInfo};
 use crate::{
     compiler::Compiler,
@@ -25,8 +27,11 @@ pub struct Frame {
     pub decls: HashMap<Vec<u8>, NodeId>,
     /// Runtime commands imported inside this lexical scope.
     pub runtime_commands: HashMap<Vec<u8>, BuiltinId>,
+    pub modules: HashMap<Vec<u8>, NodeId>,
+    pub hidden: crate::modules::FrameNames,
     /// Node that defined the scope frame (e.g., a block or overlay)
     pub node_id: NodeId,
+    pub parent: Option<ScopeId>,
 }
 
 impl Frame {
@@ -37,7 +42,10 @@ impl Frame {
             type_decls: HashMap::new(),
             decls: HashMap::new(),
             runtime_commands: HashMap::new(),
+            modules: HashMap::new(),
+            hidden: Default::default(),
             node_id,
+            parent: None,
         }
     }
 }
@@ -51,7 +59,8 @@ pub struct Variable {
 pub enum TypeDecl {
     /// A type parameter. Holds the parameter name node
     Param(NodeId),
-    // In the future, we may have type aliases, user-defined classes, etc.
+    /// A declaration-site type expression, expanded lazily by typechecking.
+    Alias(NodeId),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,6 +172,12 @@ pub struct NameBindings {
     pub decl_nodes: Vec<NodeId>,
     pub decl_resolution: HashMap<NodeId, DeclId>,
     pub call_resolution: HashMap<NodeId, CallResolution>,
+    pub constants: HashMap<VarId, nu_protocol::Value>,
+    pub modules: HashMap<NodeId, crate::modules::ModuleInfo>,
+    pub import_effects: HashMap<NodeId, crate::modules::ImportEffect>,
+    pub hidden_effects: HashMap<NodeId, crate::modules::FrameNames>,
+    pub overlay_sessions: HashMap<NodeId, crate::overlays::OverlaySession>,
+    pub overlay_effects: HashMap<NodeId, crate::overlays::OverlayEffect>,
     pub errors: Vec<SourceError>,
 }
 
@@ -179,6 +194,12 @@ impl NameBindings {
             decl_nodes: vec![],
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
+            constants: HashMap::new(),
+            modules: HashMap::new(),
+            import_effects: HashMap::new(),
+            hidden_effects: HashMap::new(),
+            overlay_sessions: HashMap::new(),
+            overlay_effects: HashMap::new(),
             errors: vec![],
         }
     }
@@ -214,14 +235,25 @@ pub struct Resolver<'a> {
     pub decl_resolution: HashMap<NodeId, DeclId>,
     /// Mapping of caller node -> Resolved callee node.
     pub call_resolution: HashMap<NodeId, CallResolution>,
+    pub constants: HashMap<VarId, nu_protocol::Value>,
+    pub modules: HashMap<NodeId, crate::modules::ModuleInfo>,
+    pub import_effects: HashMap<NodeId, crate::modules::ImportEffect>,
+    pub hidden_effects: HashMap<NodeId, crate::modules::FrameNames>,
+    pub overlay_sessions: HashMap<NodeId, crate::overlays::OverlaySession>,
+    pub overlay_effects: HashMap<NodeId, crate::overlays::OverlayEffect>,
+    /// Compile-time library paths visible at each source/run site.
+    pub source_directories: HashMap<NodeId, nu_protocol::Value>,
     alias_scopes: HashMap<DeclId, Vec<ScopeId>>,
+    resolving_alias: Option<Vec<u8>>,
+    file_module_boundaries: Vec<usize>,
+    overlay_contexts: HashMap<ScopeId, overlay_resolution::OverlayContext>,
     /// Errors encountered during name binding
     pub errors: Vec<SourceError>,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(compiler: &'a Compiler) -> Self {
-        Self {
+        let mut resolver = Self {
             compiler,
             scope: vec![],
             scope_stack: vec![],
@@ -233,17 +265,19 @@ impl<'a> Resolver<'a> {
             decl_nodes: vec![],
             decl_resolution: HashMap::new(),
             call_resolution: HashMap::new(),
+            constants: compiler.constants.clone(),
+            modules: compiler.modules.clone(),
+            import_effects: HashMap::new(),
+            hidden_effects: HashMap::new(),
+            overlay_sessions: HashMap::new(),
+            overlay_effects: HashMap::new(),
+            source_directories: HashMap::new(),
             errors: vec![],
             alias_scopes: HashMap::new(),
-        }
-    }
-
-    /// Create a resolver carrying a host-provided visible scope. This is used
-    /// for fresh REPL submissions: imported variables retain their local IDs
-    /// and resolve through the synthetic seed frame, while the submitted root
-    /// receives a new child frame.
-    pub fn with_seeded_bindings(compiler: &'a Compiler) -> Self {
-        let mut resolver = Self::new(compiler);
+            resolving_alias: None,
+            file_module_boundaries: vec![],
+            overlay_contexts: HashMap::new(),
+        };
         resolver.scope = compiler.scope.clone();
         resolver.variables = compiler.variables.clone();
         resolver.var_resolution = compiler.var_resolution.clone();
@@ -253,10 +287,41 @@ impl<'a> Resolver<'a> {
         resolver.decl_nodes = compiler.decl_nodes.clone();
         resolver.decl_resolution = compiler.decl_resolution.clone();
         resolver.call_resolution = compiler.call_resolution.clone();
+        if resolver.scope.is_empty()
+            && (!compiler.imported_type_aliases.is_empty() || !compiler.imported_modules.is_empty())
+        {
+            let anchor = compiler
+                .imported_type_aliases
+                .values()
+                .chain(compiler.imported_modules.values())
+                .next()
+                .copied()
+                .expect("import");
+            resolver.scope.push(Frame::new(FrameType::Scope, anchor));
+        }
         if !resolver.scope.is_empty() {
             resolver.scope_stack.push(ScopeId::ZERO);
         }
+        if !resolver.scope.is_empty() {
+            resolver.scope[0]
+                .modules
+                .extend(compiler.imported_modules.clone());
+        }
+        for (name, ty) in &compiler.imported_type_aliases {
+            let id = TypeDeclId::new(resolver.type_decls.len());
+            resolver.type_decls.push(TypeDecl::Alias(*ty));
+            resolver.scope[0].type_decls.insert(name.clone(), *ty);
+            resolver.type_resolution.insert(*ty, id);
+        }
         resolver
+    }
+
+    /// Create a resolver carrying a host-provided visible scope. This is used
+    /// for fresh REPL submissions: imported variables retain their local IDs
+    /// and resolve through the synthetic seed frame, while the submitted root
+    /// receives a new child frame.
+    pub fn with_seeded_bindings(compiler: &'a Compiler) -> Self {
+        Self::new(compiler)
     }
 
     pub fn to_name_bindings(self) -> NameBindings {
@@ -271,6 +336,12 @@ impl<'a> Resolver<'a> {
             decl_nodes: self.decl_nodes,
             decl_resolution: self.decl_resolution,
             call_resolution: self.call_resolution,
+            constants: self.constants,
+            modules: self.modules,
+            import_effects: self.import_effects,
+            hidden_effects: self.hidden_effects,
+            overlay_sessions: self.overlay_sessions,
+            overlay_effects: self.overlay_effects,
             errors: self.errors,
         }
     }
@@ -350,25 +421,800 @@ impl<'a> Resolver<'a> {
         result
     }
 
+    fn runtime_builtin(&self, name: &[u8]) -> Option<BuiltinId> {
+        if !self.file_module_boundaries.is_empty() {
+            return self
+                .compiler
+                .module_builtins
+                .get(name)
+                .copied()
+                .or_else(|| self.compiler.find_builtin(name));
+        }
+        let original = self.compiler.find_builtin(name)?;
+        if self
+            .compiler
+            .runtime_commands
+            .get(&original)
+            .is_some_and(|id| self.runtime_hidden(*id))
+        {
+            self.compiler
+                .module_builtins
+                .get(name)
+                .copied()
+                .or(Some(original))
+        } else {
+            Some(original)
+        }
+    }
+    pub fn command_hidden(&self, name: &[u8]) -> bool {
+        self.runtime_builtin(name)
+            .and_then(|id| self.compiler.runtime_commands.get(&id))
+            .is_some_and(|id| self.runtime_hidden(*id))
+    }
+    fn runtime_hidden(&self, id: nu_protocol::DeclId) -> bool {
+        for scope in self.scope_stack.iter().rev() {
+            let hidden = &self.scope[scope.get()].hidden;
+            if hidden.used_runtime_commands.contains(&id) {
+                return false;
+            }
+            if hidden.runtime_commands.contains(&id) {
+                return true;
+            }
+        }
+        false
+    }
+    fn local_hidden(&self, id: DeclId) -> bool {
+        for scope in self.scope_stack.iter().rev() {
+            let hidden = &self.scope[scope.get()].hidden;
+            if hidden.used_local_commands.contains(&id) {
+                return false;
+            }
+            if hidden.local_commands.contains(&id) {
+                return true;
+            }
+        }
+        false
+    }
+    pub fn find_module(&self, name: &[u8]) -> Option<NodeId> {
+        for scope in self.scope_stack.iter().rev() {
+            let frame = &self.scope[scope.get()];
+            if frame.hidden.modules.contains(name) {
+                return None;
+            }
+            if let Some(id) = frame.modules.get(name) {
+                return Some(*id);
+            }
+        }
+        None
+    }
+    fn resolve_module(&mut self, node: NodeId, name: NodeId, block: Option<NodeId>) {
+        self.record_source_directories(node);
+        let body = block.or_else(|| self.compiler.prepared_sources.get(&node).map(|s| s.root));
+        let module_name = if block.is_some() {
+            crate::modules::text(self.compiler, name)
+        } else if let Some(path) = self
+            .compiler
+            .prepared_sources
+            .get(&node)
+            .and_then(|s| s.path.as_ref())
+        {
+            crate::modules::file_module_name(path)
+        } else {
+            return;
+        };
+        if let Some(body) = body {
+            self.build_module(node, module_name.clone(), body);
+            if let Some(scope) = self.scope_stack.last() {
+                self.scope[scope.get()].modules.insert(module_name, node);
+            }
+        }
+    }
+    fn build_module(&mut self, node: NodeId, name: Vec<u8>, body: NodeId) {
+        let file_module = self.compiler.prepared_sources.contains_key(&node);
+        if file_module {
+            self.file_module_boundaries.push(self.scope_stack.len());
+        }
+        self.enter_scope(body);
+        let nodes = self.compiler.get_block(body).nodes.clone();
+        for &inner in &nodes {
+            let inner = crate::modules::declaration(self.compiler, inner);
+            if !matches!(
+                self.compiler.get_node(inner),
+                AstNode::Def { .. }
+                    | AstNode::Extern { .. }
+                    | AstNode::Alias { .. }
+                    | AstNode::Const { .. }
+                    | AstNode::TypeAlias { .. }
+                    | AstNode::Module { .. }
+                    | AstNode::Use { .. }
+                    | AstNode::Hide { .. }
+                    | AstNode::ExportEnv { .. }
+                    | AstNode::Export(_)
+                    | AstNode::PluginUse(_)
+            ) {
+                self.error(
+                    "Module bodies accept declarations and imports, not executable statements",
+                    inner,
+                );
+            }
+        }
+        self.resolve_statements(body);
+        let frame_id = self.exit_scope();
+        let frame = self.scope[frame_id.get()].clone();
+        let mut info = crate::modules::ModuleInfo::new(name, node, Some(body));
+        info.path = self
+            .compiler
+            .prepared_sources
+            .get(&node)
+            .and_then(|s| s.path.clone());
+        for &statement in &nodes {
+            let statement = match *self.compiler.get_node(statement) {
+                AstNode::Statement(inner) => inner,
+                _ => statement,
+            };
+            match *self.compiler.get_node(statement) {
+                AstNode::Export(Some(inner)) => match *self.compiler.get_node(inner) {
+                    AstNode::Def { name, .. }
+                    | AstNode::Extern { name, .. }
+                    | AstNode::Alias { new_name: name, .. } => {
+                        let name = crate::modules::text(self.compiler, name);
+                        if name == b"main"
+                            && matches!(self.compiler.get_node(inner), AstNode::Alias { .. })
+                        {
+                            self.error(
+                                "An alias named main cannot be exported from a module",
+                                inner,
+                            );
+                        } else if let Some(id) = frame.decls.get(&name) {
+                            info.exports.decls.insert(name, *id);
+                        }
+                    }
+                    AstNode::Const { variable_name, .. } => {
+                        let name = crate::modules::text(self.compiler, variable_name);
+                        let name = name.strip_prefix(b"$").unwrap_or(&name).to_vec();
+                        if let Some(id) = frame.variables.get(&name) {
+                            info.exports.variables.insert(name, *id);
+                        }
+                    }
+                    AstNode::TypeAlias { name, .. } => {
+                        let name = crate::modules::text(self.compiler, name);
+                        if let Some(id) = frame.type_decls.get(&name) {
+                            info.exports.type_decls.insert(name, *id);
+                        }
+                    }
+                    AstNode::Module { .. } => {
+                        if let Some(module) = self.modules.get(&inner) {
+                            info.exports.modules.insert(module.name.clone(), inner);
+                        }
+                    }
+                    AstNode::Use { .. } => {
+                        if let Some(effect) = self.import_effects.get(&inner) {
+                            for name in &effect.introduced.commands {
+                                if let Some(id) = frame.decls.get(name) {
+                                    info.exports.decls.insert(name.clone(), *id);
+                                }
+                                if let Some(id) = frame.runtime_commands.get(name) {
+                                    info.exports.runtime_commands.insert(name.clone(), *id);
+                                }
+                            }
+                            for name in &effect.introduced.variables {
+                                if let Some(id) = frame.variables.get(name) {
+                                    info.exports.variables.insert(name.clone(), *id);
+                                }
+                            }
+                            for name in &effect.introduced.types {
+                                if let Some(id) = frame.type_decls.get(name) {
+                                    info.exports.type_decls.insert(name.clone(), *id);
+                                }
+                            }
+                            for name in &effect.introduced.modules {
+                                if let Some(id) = frame.modules.get(name) {
+                                    info.exports.modules.insert(name.clone(), *id);
+                                }
+                            }
+                        }
+                    }
+                    _ => self.error("Unsupported exported declaration", inner),
+                },
+                AstNode::ExportEnv { block } => info.env_blocks.push(block),
+                _ => {}
+            }
+        }
+        self.modules.insert(node, info);
+        if file_module {
+            self.file_module_boundaries.pop();
+        }
+    }
+    fn resolve_import(
+        &mut self,
+        node: NodeId,
+        head: NodeId,
+        members: crate::id::CallId,
+        hide: bool,
+    ) {
+        self.record_source_directories(node);
+        if matches!(
+            self.compiler.get_node(head),
+            AstNode::Variable | AstNode::Block(_)
+        ) {
+            self.resolve_node(head);
+        }
+        let name = if matches!(
+            self.compiler.get_node(head),
+            AstNode::Name | AstNode::String | AstNode::RawString
+        ) {
+            crate::modules::text(self.compiler, head)
+        } else {
+            match crate::const_eval::evaluate(
+                self.compiler,
+                head,
+                &self.var_resolution,
+                &self.constants,
+                &self.call_resolution,
+            )
+            .and_then(|v| {
+                v.as_str()
+                    .map(|s| s.as_bytes().to_vec())
+                    .map_err(|e| crate::ir_generator::source_error(head, e.to_string()))
+            }) {
+                Ok(name) => name,
+                Err(e) => {
+                    self.errors.push(e);
+                    return;
+                }
+            }
+        };
+        let mut module = self.find_module(&name);
+        if module.is_none()
+            && !hide
+            && let Some(source) = self.compiler.prepared_sources.get(&node)
+        {
+            let module_name = source
+                .path
+                .as_ref()
+                .map(|p| crate::modules::file_module_name(p))
+                .unwrap_or_else(|| name.clone());
+            self.build_module(node, module_name.clone(), source.root);
+            if let Some(scope) = self.scope_stack.last() {
+                self.scope[scope.get()].modules.insert(module_name, node);
+            }
+            module = Some(node);
+        }
+        let pattern = self.compiler.calls[members.get()].parts.clone();
+        if let Some(module) = module {
+            let mut effect = crate::modules::ImportEffect::default();
+            if hide {
+                let names = self.module_hide_names(module, &pattern);
+                self.hide_names(node, names);
+            } else {
+                self.import_members(module, &pattern, head, &mut effect);
+                // Only the head module's environment is activated. Nested
+                // patterns select declarations without activating child modules.
+                effect.modules = vec![module];
+                let scope = *self.scope_stack.last().expect("import scope");
+                for name in &effect.introduced.commands {
+                    if let Some(id) = self.scope[scope.get()]
+                        .decls
+                        .get(name)
+                        .and_then(|n| self.decl_resolution.get(n))
+                        .copied()
+                    {
+                        self.scope[scope.get()].hidden.local_commands.remove(&id);
+                        self.scope[scope.get()]
+                            .hidden
+                            .used_local_commands
+                            .insert(id);
+                    }
+                    if let Some(id) = self.scope[scope.get()]
+                        .runtime_commands
+                        .get(name)
+                        .and_then(|id| self.compiler.runtime_commands.get(id))
+                        .copied()
+                    {
+                        self.scope[scope.get()].hidden.runtime_commands.remove(&id);
+                        self.scope[scope.get()]
+                            .hidden
+                            .used_runtime_commands
+                            .insert(id);
+                    }
+                }
+                self.import_effects.insert(node, effect);
+            }
+        } else if hide && pattern.is_empty() {
+            let mut names = crate::modules::FrameNames::default();
+            if self.find_decl(&name).is_some()
+                || self.find_imported_command(&name).is_some()
+                || (!self.command_hidden(&name) && self.compiler.find_builtin(&name).is_some())
+            {
+                names.commands.insert(name.clone());
+            }
+            if names.commands.is_empty() && self.find_type(&name).is_some() {
+                names.types.insert(name.clone());
+            }
+            self.hide_names(node, names);
+        } else {
+            self.error(
+                "Module is not available; file imports require strict source preparation",
+                head,
+            );
+        }
+    }
+    fn same_type_binding(&self, name: &[u8], target: NodeId) -> bool {
+        let Some(current) = self.find_type(name) else {
+            return false;
+        };
+        if current == target {
+            return true;
+        }
+        if self.compiler.imported_type_aliases.get(name) != Some(&current) {
+            return false;
+        }
+        let Some(engine) = &self.compiler.runtime_context else {
+            return false;
+        };
+        self.modules
+            .values()
+            .filter_map(|module| module.runtime_id.map(|id| (module, id)))
+            .any(|(module, id)| {
+                module.exports.type_decls.iter().any(|(export, node)| {
+                    *node == target
+                        && engine
+                            .get_module(id)
+                            .type_aliases
+                            .get(export)
+                            .is_some_and(|id| engine.find_type_alias(name, &[]) == Some(*id))
+                })
+            })
+    }
+    fn module_hide_names(
+        &mut self,
+        module: NodeId,
+        pattern: &[NodeId],
+    ) -> crate::modules::FrameNames {
+        let mut names = crate::modules::FrameNames::default();
+        let Some(info) = self.modules.get(&module).cloned() else {
+            return names;
+        };
+        if pattern.is_empty() {
+            let mut pending = vec![module];
+            let mut locals = std::collections::HashSet::new();
+            let mut runtimes = std::collections::HashSet::new();
+            let mut types = vec![];
+            let mut seen = std::collections::HashSet::new();
+            while let Some(module) = pending.pop() {
+                if !seen.insert(module) {
+                    continue;
+                }
+                if let Some(info) = self.modules.get(&module) {
+                    locals.extend(
+                        info.exports
+                            .decls
+                            .values()
+                            .filter_map(|n| self.decl_resolution.get(n))
+                            .copied(),
+                    );
+                    runtimes.extend(
+                        info.exports
+                            .runtime_commands
+                            .values()
+                            .filter_map(|b| self.compiler.runtime_commands.get(b))
+                            .copied(),
+                    );
+                    types.extend(
+                        info.exports
+                            .type_decls
+                            .iter()
+                            .map(|(n, id)| (n.clone(), *id)),
+                    );
+                    pending.extend(info.exports.modules.values().copied());
+                }
+            }
+            for scope in &self.scope_stack {
+                let frame = &self.scope[scope.get()];
+                for (name, target) in &frame.decls {
+                    if self
+                        .decl_resolution
+                        .get(target)
+                        .is_some_and(|id| locals.contains(id))
+                    {
+                        names.commands.insert(name.clone());
+                    }
+                }
+                for (name, target) in &frame.runtime_commands {
+                    if self
+                        .compiler
+                        .runtime_commands
+                        .get(target)
+                        .is_some_and(|id| runtimes.contains(id))
+                    {
+                        names.commands.insert(name.clone());
+                    }
+                }
+            }
+            for (name, target) in &self.compiler.builtins_map {
+                if self
+                    .compiler
+                    .runtime_commands
+                    .get(target)
+                    .is_some_and(|id| runtimes.contains(id))
+                {
+                    names.commands.insert(name.clone());
+                }
+            }
+            for name in info
+                .exports
+                .decls
+                .keys()
+                .chain(info.exports.runtime_commands.keys())
+            {
+                names.commands.insert(if name == b"main" {
+                    info.name.clone()
+                } else {
+                    [info.name.as_slice(), b" ", name].concat()
+                });
+            }
+            for (name, target) in types {
+                if self.same_type_binding(&name, target) {
+                    names.types.insert(name);
+                }
+            }
+        } else {
+            let mut selected = vec![];
+            for &part in pattern {
+                if let AstNode::List(list) = *self.compiler.get_node(part) {
+                    selected.extend(self.compiler.lists[list.get()].items.iter().copied());
+                } else {
+                    selected.push(part);
+                }
+            }
+            for part in selected {
+                let name = crate::modules::text(self.compiler, part);
+                if name == b"*" {
+                    names.commands.extend(
+                        info.exports
+                            .decls
+                            .keys()
+                            .chain(info.exports.runtime_commands.keys())
+                            .map(|name| {
+                                if name == b"main" {
+                                    info.name.clone()
+                                } else {
+                                    name.clone()
+                                }
+                            }),
+                    );
+                    names.types.extend(info.exports.type_decls.keys().cloned());
+                } else if info.exports.decls.contains_key(&name)
+                    || info.exports.runtime_commands.contains_key(&name)
+                {
+                    names.commands.insert(if name == b"main" {
+                        info.name.clone()
+                    } else {
+                        [info.name.as_slice(), b" ", name.as_slice()].concat()
+                    });
+                } else if info.exports.type_decls.contains_key(&name) {
+                    names.types.insert(name);
+                } else {
+                    self.error(
+                        "Module does not export a declaration or type with this name",
+                        part,
+                    );
+                }
+            }
+        }
+        names
+    }
+    fn import_members(
+        &mut self,
+        module: NodeId,
+        pattern: &[NodeId],
+        site: NodeId,
+        effect: &mut crate::modules::ImportEffect,
+    ) {
+        let Some(info) = self.modules.get(&module).cloned() else {
+            return;
+        };
+        effect.modules.push(module);
+        if pattern.is_empty() {
+            let scope = *self.scope_stack.last().expect("import scope");
+            for (name, target) in &info.exports.decls {
+                let full = if name == b"main" {
+                    info.name.clone()
+                } else {
+                    [info.name.as_slice(), b" ", name].concat()
+                };
+                self.scope[scope.get()].decls.insert(full.clone(), *target);
+                self.scope[scope.get()].hidden.commands.remove(&full);
+                effect.introduced.commands.insert(full);
+            }
+            for (name, target) in &info.exports.runtime_commands {
+                let full = if name == b"main" {
+                    info.name.clone()
+                } else {
+                    [info.name.as_slice(), b" ", name].concat()
+                };
+                self.scope[scope.get()]
+                    .runtime_commands
+                    .insert(full.clone(), *target);
+                self.scope[scope.get()].hidden.commands.remove(&full);
+                effect.introduced.commands.insert(full);
+            }
+            self.scope[scope.get()]
+                .modules
+                .insert(info.name.clone(), module);
+            effect.introduced.modules.insert(info.name.clone());
+            if !info.exports.variables.is_empty() {
+                let values: nu_protocol::Record = info
+                    .exports
+                    .variables
+                    .iter()
+                    .filter_map(|(name, id)| {
+                        self.var_resolution
+                            .get(id)
+                            .and_then(|v| self.constants.get(v))
+                            .map(|v| (String::from_utf8_lossy(name).into_owned(), v.clone()))
+                    })
+                    .collect();
+                // The module owns its immutable namespace record. A wildcard
+                // can import several submodules at one syntax site, so that
+                // site cannot serve as every record's variable identity.
+                let var = if let Some(var) = self.var_resolution.get(&module).copied() {
+                    var
+                } else {
+                    let var = VarId::new(self.variables.len());
+                    self.variables.push(Variable { is_mutable: false });
+                    self.var_resolution.insert(module, var);
+                    var
+                };
+                self.constants.insert(
+                    var,
+                    nu_protocol::Value::record(values, nu_protocol::Span::unknown()),
+                );
+                let name = crate::modules::variable_namespace(&info.name);
+                self.scope[scope.get()]
+                    .variables
+                    .insert(name.clone(), module);
+                effect.introduced.variables.insert(name);
+            }
+            return;
+        }
+        let head = pattern[0];
+        let name = crate::modules::text(self.compiler, head);
+        if !matches!(
+            self.compiler.get_node(head),
+            AstNode::Name | AstNode::String | AstNode::RawString | AstNode::List(_)
+        ) {
+            self.error("Import members must be names, lists, or a wildcard", head);
+            return;
+        }
+        if let AstNode::List(list) = *self.compiler.get_node(head) {
+            if pattern.len() > 1 {
+                self.error("An import list must be the final pattern member", head);
+                return;
+            }
+            for &member in &self.compiler.lists[list.get()].items {
+                self.import_members(module, &[member], member, effect);
+            }
+            return;
+        }
+        if pattern.len() > 1 {
+            if let Some(sub) = info.exports.modules.get(&name) {
+                self.import_members(*sub, &pattern[1..], site, effect);
+            } else {
+                self.error("Only submodules can have further import members", head);
+            }
+            return;
+        }
+        if name == b"*" {
+            let mut names: Vec<_> = info
+                .exports
+                .decls
+                .keys()
+                .chain(info.exports.runtime_commands.keys())
+                .chain(info.exports.variables.keys())
+                .chain(info.exports.type_decls.keys())
+                .chain(info.exports.modules.keys())
+                .cloned()
+                .collect();
+            names.sort();
+            names.dedup();
+            for name in names {
+                self.import_single(&info, &name, site, effect);
+            }
+            return;
+        }
+        if !self.import_single(&info, &name, head, effect) {
+            self.error(
+                &format!("Module does not export {}", String::from_utf8_lossy(&name)),
+                head,
+            );
+        }
+    }
+    fn import_single(
+        &mut self,
+        info: &crate::modules::ModuleInfo,
+        name: &[u8],
+        site: NodeId,
+        effect: &mut crate::modules::ImportEffect,
+    ) -> bool {
+        let scope = *self.scope_stack.last().expect("import scope");
+        let mut found = false;
+        let command_name = if name == b"main" {
+            info.name.as_slice()
+        } else {
+            name
+        };
+        if let Some(id) = info.exports.decls.get(name) {
+            let frame = &mut self.scope[scope.get()];
+            frame.decls.insert(command_name.to_vec(), *id);
+            frame.runtime_commands.remove(command_name);
+            frame.hidden.commands.remove(command_name);
+            effect.introduced.commands.insert(command_name.to_vec());
+            found = true;
+        }
+        if let Some(id) = info.exports.runtime_commands.get(name) {
+            let frame = &mut self.scope[scope.get()];
+            frame.runtime_commands.insert(command_name.to_vec(), *id);
+            frame.hidden.commands.remove(command_name);
+            effect.introduced.commands.insert(command_name.to_vec());
+            found = true;
+        }
+        if let Some(id) = info.exports.variables.get(name) {
+            let frame = &mut self.scope[scope.get()];
+            frame.variables.insert(name.to_vec(), *id);
+            frame.hidden.variables.remove(name);
+            effect.introduced.variables.insert(name.to_vec());
+            found = true;
+        }
+        if let Some(id) = info.exports.type_decls.get(name) {
+            let frame = &mut self.scope[scope.get()];
+            frame.type_decls.insert(name.to_vec(), *id);
+            frame.hidden.types.remove(name);
+            effect.introduced.types.insert(name.to_vec());
+            found = true;
+        }
+        if let Some(sub) = info.exports.modules.get(name) {
+            self.import_members(*sub, &[], site, effect);
+            found = true;
+        }
+        found
+    }
+    fn hide_names(&mut self, node: NodeId, mut names: crate::modules::FrameNames) {
+        // `hide module` hides its commands/types/module, not its constant record.
+        names.variables.clear();
+        for name in &names.commands {
+            if let Some(target) = self.find_imported_command(name).or_else(|| {
+                self.compiler
+                    .find_builtin(name)
+                    .filter(|_| self.find_decl(name).is_none())
+            }) {
+                if let Some(id) = self.compiler.runtime_commands.get(&target) {
+                    names.runtime_commands.insert(*id);
+                }
+            } else if let Some(target) = self.find_decl(name) {
+                names.local_commands.insert(self.decl_resolution[&target]);
+            }
+        }
+        let scope = *self.scope_stack.last().expect("hide scope");
+        let frame = &mut self.scope[scope.get()];
+        frame.hidden.commands.extend(names.commands.iter().cloned());
+        for id in &names.local_commands {
+            frame.hidden.used_local_commands.remove(id);
+        }
+        for id in &names.runtime_commands {
+            frame.hidden.used_runtime_commands.remove(id);
+        }
+        frame
+            .hidden
+            .local_commands
+            .extend(names.local_commands.iter().copied());
+        frame
+            .hidden
+            .runtime_commands
+            .extend(names.runtime_commands.iter().copied());
+        frame.hidden.types.extend(names.types.iter().cloned()); /* modules remain available for a later use after hide */
+        for name in &names.commands {
+            if let Some(builtin) = self.compiler.module_builtins.get(name).copied()
+                && self
+                    .compiler
+                    .runtime_commands
+                    .get(&builtin)
+                    .is_some_and(|id| !names.runtime_commands.contains(id))
+            {
+                frame.runtime_commands.insert(name.clone(), builtin);
+            }
+        }
+        self.hidden_effects.insert(node, names);
+    }
+
     pub fn resolve(&mut self) {
-        if !self.compiler.ast_nodes.is_empty() {
-            let last = self.compiler.ast_nodes.len() - 1;
-            let last_node_id = NodeId::new(last);
-            self.resolve_node(last_node_id)
+        if let Some(root) = self.compiler.root {
+            self.resolve_node(root);
         }
     }
 
     pub fn resolve_node(&mut self, node_id: NodeId) {
+        self.claim_overlay_declaration(node_id);
         // TODO: Move node_id param to the end, same as in typechecker
         match self.compiler.ast_nodes[node_id.get()] {
+            AstNode::Overlay(action) => self.resolve_overlay(node_id, action),
+            AstNode::Module { name, block } => self.resolve_module(node_id, name, block),
+            AstNode::Use { head, members } => self.resolve_import(node_id, head, members, false),
+            AstNode::Hide { head, members } => self.resolve_import(node_id, head, members, true),
+            AstNode::Export(inner) => {
+                if let Some(inner) = inner {
+                    self.resolve_node(inner);
+                }
+            }
+            AstNode::ExportEnv { block } => self.resolve_node(block),
+            AstNode::Source { path, env } => {
+                self.record_source_directories(node_id);
+                self.resolve_node(path);
+                if let Some(source) = self.compiler.prepared_sources.get(&node_id) {
+                    if env {
+                        self.resolve_block(source.root, None);
+                    } else {
+                        self.resolve_statements(source.root);
+                    }
+                }
+            }
+            AstNode::Run {
+                path, arguments, ..
+            } => {
+                self.record_source_directories(node_id);
+                self.resolve_node(path);
+                let arguments = self.compiler.calls[arguments.get()].parts[1..].to_vec();
+                for &argument in &arguments {
+                    self.resolve_node(argument);
+                }
+                if let Some(source) = self.compiler.prepared_sources.get(&node_id) {
+                    self.resolve_block(source.root, None);
+                    if let Some(main) =
+                        crate::source_loading::statements(self.compiler, source.root)
+                            .into_iter()
+                            .find(|&node| {
+                                matches!(self.compiler.get_node(node), AstNode::Def { name, .. }
+                            if trim_decl_name(self.compiler.get_span_contents(*name)) == b"main")
+                            })
+                        && let AstNode::Def { name, .. } = *self.compiler.get_node(main)
+                    {
+                        let id = self.decl_resolution[&name];
+                        let mut resolution = self.resolve_custom_call(id, main, &arguments);
+                        resolution.ordered = self.ordered_arguments(&resolution, &arguments);
+                        self.call_resolution.insert(node_id, resolution);
+                    } else if !arguments.is_empty() {
+                        self.error("Script arguments require a def main entry point", node_id);
+                    }
+                }
+            }
             AstNode::Variable => self.resolve_variable(node_id),
+            AstNode::RowReference => {
+                if let Some(definition) = self.find_variable(b"it") {
+                    self.var_resolution
+                        .insert(node_id, self.var_resolution[&definition]);
+                } else {
+                    self.error("Implicit row reference outside a row condition", node_id);
+                }
+            }
+            AstNode::Collect { closure, .. } => {
+                if let Some(closure) = closure {
+                    self.resolve_node(closure);
+                }
+            }
+            AstNode::Where { predicate } | AstNode::Not(predicate) => self.resolve_node(predicate),
+            AstNode::RowCondition { row, block } => {
+                self.enter_scope(block);
+                self.define_variable(row, false);
+                let scope = self.exit_scope();
+                self.resolve_block(block, Some(scope));
+            }
             AstNode::StringInterp(string_interp_id) => {
                 let string_interp = &self.compiler.string_interps[string_interp_id.get()];
                 for part in &string_interp.parts {
                     self.resolve_node(*part);
                 }
             }
-            AstNode::Call(_) => {
+            AstNode::Call(_) | AstNode::PluginUse(_) => {
                 if let Some(imports) = self.compiler.prepared_plugin_imports.get(&node_id) {
                     if let Some(scope) = self.scope_stack.last() {
                         self.scope[scope.get()]
@@ -381,6 +1227,26 @@ impl<'a> Resolver<'a> {
                     return;
                 }
                 let parts = self.compiler.get_call(node_id).parts.clone();
+                if matches!(self.compiler.get_node(node_id), AstNode::PluginUse(_)) {
+                    let shadowed = self.find_decl(b"plugin use").is_some()
+                        || self
+                            .compiler
+                            .find_builtin(b"plugin use")
+                            .is_some_and(|id| !self.compiler.runtime_keywords.contains(&id));
+                    if !shadowed {
+                        // Preparation consumes the import; before preparation a
+                        // resolver can still bind its constant operand references.
+                        for &part in parts.iter().skip(2) {
+                            if !matches!(
+                                self.compiler.get_node(part),
+                                AstNode::FlagLong(_) | AstNode::FlagShort(_)
+                            ) {
+                                self.resolve_node(part);
+                            }
+                        }
+                        return;
+                    }
+                }
                 self.resolve_call(node_id, &parts)
             }
             AstNode::Block(_) => self.resolve_block(node_id, None),
@@ -437,6 +1303,23 @@ impl<'a> Resolver<'a> {
                 for &part in self.compiler.get_call(old_name).parts.iter().skip(1) {
                     self.resolve_node(part);
                 }
+                // Resolve the fixed prefix independently of the arguments supplied
+                // by later calls. Missing required operands are expected here.
+                let call = self.compiler.get_call(old_name);
+                let parts = call.parts.clone();
+                let caret = call.has_caret;
+                let errors = self.errors.len();
+                self.resolve_call_parts(
+                    old_name,
+                    &parts,
+                    caret,
+                    &mut vec![self.decl_resolution[&new_name]],
+                );
+                let suffix = self.errors.split_off(errors);
+                self.errors.extend(suffix.into_iter().filter(|e| {
+                    e.message != "too less arguments provided"
+                        && !e.message.starts_with("required flag ")
+                }));
             }
             AstNode::Extern { name, params } => {
                 if !self.decl_resolution.contains_key(&name) {
@@ -509,7 +1392,7 @@ impl<'a> Resolver<'a> {
                             else {
                                 unreachable!()
                             };
-                            self.define_variable(name, false);
+                            self.define_flag_variable(name);
                         }
                         AstNode::SwitchFlagParam { long, .. } => {
                             let AstNode::FlagLong(long) = self.compiler.ast_nodes[long.get()]
@@ -518,7 +1401,7 @@ impl<'a> Resolver<'a> {
                                     "internal error: switch flag's long name is not a long flag"
                                 );
                             };
-                            self.define_variable(long, false);
+                            self.define_flag_variable(long);
                         }
                         _ => panic!("param is not a param"),
                     }
@@ -535,6 +1418,50 @@ impl<'a> Resolver<'a> {
                 }
                 self.resolve_node(initializer);
                 self.define_variable(variable_name, is_mutable)
+            }
+            AstNode::Const {
+                variable_name,
+                ty,
+                initializer,
+            } => {
+                if matches!(
+                    trim_var_name(self.compiler.get_span_contents(variable_name)),
+                    b"in" | b"env" | b"nu"
+                ) {
+                    self.error(
+                        "Reserved variables cannot be constant declaration names",
+                        variable_name,
+                    );
+                }
+                if let Some(ty) = ty {
+                    self.resolve_node(ty);
+                }
+                self.resolve_node(initializer);
+                let value = crate::const_eval::evaluate(
+                    self.compiler,
+                    initializer,
+                    &self.var_resolution,
+                    &self.constants,
+                    &self.call_resolution,
+                );
+                self.define_variable(variable_name, false);
+                match value {
+                    Ok(value) => {
+                        self.constants
+                            .insert(self.var_resolution[&variable_name], value);
+                    }
+                    Err(error) => self.errors.push(error),
+                }
+            }
+            AstNode::TypeAlias { name, ty } => {
+                // Bind the RHS before declaring the new name. This captures a
+                // previous same-name alias and rejects forward/self references.
+                let previous = self
+                    .resolving_alias
+                    .replace(self.compiler.get_span_contents(name).to_vec());
+                self.resolve_node(ty);
+                self.resolving_alias = previous;
+                self.define_type_decl(name, TypeDecl::Alias(ty));
             }
             AstNode::While { condition, block } => {
                 self.resolve_node(condition);
@@ -623,16 +1550,19 @@ impl<'a> Resolver<'a> {
                     self.exit_scope();
                 }
             }
-            AstNode::Statement(node) | AstNode::Spread(node) | AstNode::Return(Some(node)) => {
-                self.resolve_node(node)
-            }
+            AstNode::Statement(node)
+            | AstNode::Spread(node)
+            | AstNode::Return(Some(node))
+            | AstNode::Exit {
+                code: Some(node), ..
+            } => self.resolve_node(node),
             AstNode::Type { name, args, .. } => {
                 self.resolve_type(name);
                 if let Some(args) = args {
                     self.resolve_node(args);
                 }
             }
-            AstNode::RecordType { fields, .. } => {
+            AstNode::RecordType { fields, .. } | AstNode::TableType { fields, .. } => {
                 let fields = self.compiler.get_params(fields);
                 for field in &fields.nodes {
                     // TODO: handle default.
@@ -768,6 +1698,13 @@ impl<'a> Resolver<'a> {
 
             self.type_resolution.insert(unbound_node_id, *type_id);
         } else {
+            if self.resolving_alias.as_deref() == Some(type_name) {
+                self.error(
+                    "Cyclic type alias: a type cannot refer to itself",
+                    unbound_node_id,
+                );
+                return;
+            }
             self.error(
                 &format!("type `{}` not found", String::from_utf8_lossy(type_name)),
                 unbound_node_id,
@@ -828,8 +1765,9 @@ impl<'a> Resolver<'a> {
                         matches!(self.compiler.get_node(declaration), AstNode::Extern { .. });
                     Some(resolution)
                 } else {
-                    self.compiler
-                        .find_builtin(name.as_bytes())
+                    (!self.command_hidden(name.as_bytes()))
+                        .then(|| self.runtime_builtin(name.as_bytes()))
+                        .flatten()
                         .map(|id| self.resolve_builtin_call(id, node, &parts[n + 1..]))
                 };
                 if let Some(mut resolution) = resolution {
@@ -1462,16 +2400,24 @@ impl<'a> Resolver<'a> {
     }
 
     pub fn resolve_block(&mut self, node_id: NodeId, reused_scope: Option<ScopeId>) {
-        let block = self.compiler.get_block(node_id);
-
         if let Some(scope_id) = reused_scope {
             self.enter_existing_scope(scope_id);
         } else {
             self.enter_scope(node_id);
         }
+        self.resolve_statements(node_id);
+        self.exit_scope();
+    }
+
+    fn resolve_statements(&mut self, node_id: NodeId) {
+        let original = self.compiler.get_block(node_id).nodes.clone();
+        let nodes: Vec<_> = original
+            .iter()
+            .map(|node| crate::modules::declaration(self.compiler, *node))
+            .collect();
 
         let mut names = std::collections::HashSet::new();
-        for &inner in &block.nodes {
+        for &inner in &nodes {
             let name = match self.compiler.get_node(inner) {
                 AstNode::Def { name, .. } | AstNode::Extern { name, .. } => Some(*name),
                 AstNode::Alias { new_name, .. } => Some(*new_name),
@@ -1481,6 +2427,16 @@ impl<'a> Resolver<'a> {
                 && !names.insert(trim_decl_name(self.compiler.get_span_contents(name)).to_vec())
             {
                 self.error("Duplicate command declaration in the same scope", name);
+            }
+            if let Some(name) = name
+                && crate::keywords::reserved_command_name(trim_decl_name(
+                    self.compiler.get_span_contents(name),
+                ))
+            {
+                self.error(
+                    "A reserved syntax keyword cannot be a command declaration name",
+                    name,
+                );
             }
             match self.compiler.get_node(inner) {
                 AstNode::Def {
@@ -1500,10 +2456,23 @@ impl<'a> Resolver<'a> {
                 _ => (),
             }
         }
-        for inner_node_id in &block.nodes {
+        if Some(node_id) == self.compiler.root
+            && (self
+                .compiler
+                .ast_nodes
+                .iter()
+                .any(|n| matches!(n, AstNode::Overlay(_)))
+                || self
+                    .compiler
+                    .imported_overlays
+                    .as_ref()
+                    .is_some_and(|s| s.overlays.len() > 1))
+        {
+            self.ensure_overlay_context();
+        }
+        for inner_node_id in &original {
             self.resolve_node(*inner_node_id);
         }
-        self.exit_scope();
     }
 
     /// Enter an existing scope frame, e.g., a block or a closure
@@ -1513,7 +2482,9 @@ impl<'a> Resolver<'a> {
 
     /// Enter a new scope frame, e.g., a block or a closure
     pub fn enter_scope(&mut self, node_id: NodeId) {
-        self.scope.push(Frame::new(FrameType::Scope, node_id));
+        let mut frame = Frame::new(FrameType::Scope, node_id);
+        frame.parent = self.scope_stack.last().copied();
+        self.scope.push(frame);
         self.scope_stack.push(ScopeId::new(self.scope.len() - 1));
     }
 
@@ -1530,6 +2501,7 @@ impl<'a> Resolver<'a> {
             None => panic!("internal error: no scope frame to exit"),
             Some(pos) => {
                 let scope_id = self.scope_stack[pos];
+                self.finish_overlay_scope(scope_id);
                 self.scope_stack.truncate(pos);
                 scope_id
             }
@@ -1537,7 +2509,11 @@ impl<'a> Resolver<'a> {
     }
 
     pub fn define_variable(&mut self, var_name_id: NodeId, is_mutable: bool) {
-        let var_name = self.compiler.get_span_contents(var_name_id);
+        let var_name = if matches!(self.compiler.get_node(var_name_id), AstNode::RowReference) {
+            b"it".as_slice()
+        } else {
+            self.compiler.get_span_contents(var_name_id)
+        };
         let var_name = trim_var_name(var_name).to_vec();
 
         let current_scope_id = self
@@ -1557,6 +2533,20 @@ impl<'a> Resolver<'a> {
         self.var_resolution.insert(var_name_id, var_id);
     }
 
+    fn define_flag_variable(&mut self, name: NodeId) {
+        self.define_variable(name, false);
+        let original = trim_var_name(self.compiler.get_span_contents(name));
+        if original.contains(&b'-') {
+            let normalized = original
+                .iter()
+                .map(|&byte| if byte == b'-' { b'_' } else { byte })
+                .collect();
+            let frame = self.scope_stack.last().expect("parameter scope");
+            self.scope[frame.get()].variables.remove(original);
+            self.scope[frame.get()].variables.insert(normalized, name);
+        }
+    }
+
     pub fn define_type_decl(&mut self, type_name_id: NodeId, type_decl: TypeDecl) {
         let type_name = self.compiler.get_span_contents(type_name_id).to_vec();
 
@@ -1569,6 +2559,8 @@ impl<'a> Resolver<'a> {
             .type_decls
             .insert(type_name, type_name_id);
 
+        let name = self.compiler.get_span_contents(type_name_id);
+        self.scope[current_scope_id.get()].hidden.types.remove(name);
         self.type_decls.push(type_decl);
         let type_id = TypeDeclId::new(self.type_decls.len() - 1);
 
@@ -1635,6 +2627,13 @@ impl<'a> Resolver<'a> {
 
     pub fn find_variable(&self, var_name: &[u8]) -> Option<NodeId> {
         for scope_id in self.scope_stack.iter().rev() {
+            if self.scope[scope_id.get()]
+                .hidden
+                .variables
+                .contains(var_name)
+            {
+                return None;
+            }
             if let Some(id) = self.scope[scope_id.get()].variables.get(var_name) {
                 return Some(*id);
             }
@@ -1643,8 +2642,20 @@ impl<'a> Resolver<'a> {
         None
     }
 
+    fn record_source_directories(&mut self, node: NodeId) {
+        if let Some(definition) = self.find_variable(b"NU_LIB_DIRS")
+            && let Some(variable) = self.var_resolution.get(&definition)
+            && let Some(value) = self.constants.get(variable)
+        {
+            self.source_directories.insert(node, value.clone());
+        }
+    }
+
     pub fn find_type(&self, type_name: &[u8]) -> Option<NodeId> {
         for scope_id in self.scope_stack.iter().rev() {
+            if self.scope[scope_id.get()].hidden.types.contains(type_name) {
+                return None;
+            }
             if let Some(id) = self.scope[scope_id.get()].type_decls.get(type_name) {
                 return Some(*id);
             }
@@ -1655,9 +2666,19 @@ impl<'a> Resolver<'a> {
 
     pub fn find_decl(&self, var_name: &[u8]) -> Option<NodeId> {
         // TODO: Deduplicate code with find_variable()
-        for scope_id in self.scope_stack.iter().rev() {
+        for (position, scope_id) in self.scope_stack.iter().enumerate().rev() {
+            if self
+                .file_module_boundaries
+                .last()
+                .is_some_and(|boundary| position < *boundary)
+                && self.runtime_builtin(var_name).is_some()
+            {
+                return None;
+            }
             if let Some(id) = self.scope[scope_id.get()].decls.get(var_name) {
-                return Some(*id);
+                if !self.local_hidden(self.decl_resolution[id]) {
+                    return Some(*id);
+                }
             }
         }
 
@@ -1665,12 +2686,31 @@ impl<'a> Resolver<'a> {
     }
 
     fn find_imported_command(&self, name: &[u8]) -> Option<BuiltinId> {
-        for scope in self.scope_stack.iter().rev() {
+        for (position, scope) in self.scope_stack.iter().enumerate().rev() {
+            if self
+                .file_module_boundaries
+                .last()
+                .is_some_and(|boundary| position < *boundary)
+                && self.runtime_builtin(name).is_some()
+            {
+                return None;
+            }
             let frame = &self.scope[scope.get()];
             if let Some(id) = frame.runtime_commands.get(name) {
-                return Some(*id);
+                if !self
+                    .compiler
+                    .runtime_commands
+                    .get(id)
+                    .is_some_and(|id| self.runtime_hidden(*id))
+                {
+                    return Some(*id);
+                }
             }
-            if frame.decls.contains_key(name) {
+            if frame
+                .decls
+                .get(name)
+                .is_some_and(|node| !self.local_hidden(self.decl_resolution[node]))
+            {
                 return None;
             }
         }
@@ -1681,6 +2721,7 @@ impl<'a> Resolver<'a> {
         let name = trim_decl_name(self.compiler.get_span_contents(name));
         if let Some(scope) = self.scope_stack.last() {
             self.scope[scope.get()].runtime_commands.remove(name);
+            self.scope[scope.get()].hidden.commands.remove(name);
         }
     }
 }

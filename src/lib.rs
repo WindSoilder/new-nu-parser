@@ -2,9 +2,11 @@
 
 pub mod compiler;
 pub mod completions;
+pub mod const_eval;
 pub mod errors;
 pub mod id;
 pub mod ir_generator;
+pub mod keywords;
 pub mod lexer;
 pub mod parser;
 #[cfg(feature = "plugin")]
@@ -17,6 +19,11 @@ pub mod protocol;
 pub mod repl;
 pub mod resolver;
 pub mod runtime;
+pub mod source_loading;
 #[cfg(test)]
 mod test;
 pub mod typechecker;
+
+pub mod modules;
+
+pub mod overlays;

@@ -10,7 +10,7 @@ use crate::{
     typechecker::Typechecker,
 };
 use nu_protocol::{
-    PipelineData, Span, Value, VarId,
+    PipelineData, ShellError, Span, Value, VarId,
     engine::{EngineState, Stack, StateWorkingSet},
 };
 use std::collections::BTreeMap;
@@ -21,6 +21,7 @@ use std::time::Instant;
 pub enum SubmissionOutcome {
     Empty,
     Executed,
+    Exit { code: i32, abort: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -38,9 +39,8 @@ impl std::error::Error for ReplError {}
 
 /// Persistent runtime state for an interactive session.
 ///
-/// Top-level variables are seeded into later frontend submissions. Aliases are
-/// currently scoped to the submission that declares them because the runtime
-/// backend does not yet expose a local alias registration API.
+/// Top-level variables are seeded into later frontend submissions. Commands,
+/// aliases and modules retain executable runtime metadata between prompts.
 pub struct ReplHost {
     engine: EngineState,
     stack: Stack,
@@ -72,7 +72,8 @@ impl ReplHost {
     }
 
     /// Adopt an already configured runtime, including host-registered plugins.
-    pub fn with_context(engine: EngineState, stack: Stack) -> Result<Self, ReplError> {
+    pub fn with_context(mut engine: EngineState, stack: Stack) -> Result<Self, ReplError> {
+        engine.is_repl = true;
         let completion =
             CompletionSession::from_engine(&engine, &stack).map_err(|error| ReplError {
                 stage: "session",
@@ -98,6 +99,7 @@ impl ReplHost {
     }
 
     /// Strictly compile, register, and execute one accepted editor buffer.
+    /// Exit requests return an explicit outcome without terminating the caller.
     pub fn submit(&mut self, source: &str) -> Result<SubmissionOutcome, ReplError> {
         self.engine.reset_signals();
         if source.trim().is_empty() {
@@ -110,7 +112,9 @@ impl ReplHost {
 
         let mut compiler = Compiler::with_engine(&self.engine);
         for (name, (runtime, mutable)) in &self.frontend_variables {
-            compiler.seed_variable(name.as_bytes(), *runtime, *mutable);
+            if crate::overlays::visible_variable(&self.engine, name.as_bytes()) == Some(*runtime) {
+                compiler.seed_variable(name.as_bytes(), *runtime, *mutable);
+            }
         }
         let filename = format!("repl_entry #{}", self.entry);
         self.entry = self.entry.wrapping_add(1);
@@ -131,10 +135,9 @@ impl ReplHost {
             });
         }
         let mut working_set = StateWorkingSet::new(&self.engine);
-        #[cfg(feature = "plugin")]
-        crate::plugin_imports::prepare_with_stack(&mut compiler, &mut working_set, &self.stack)
+        crate::source_loading::prepare_with_stack(&mut compiler, &mut working_set, &self.stack)
             .map_err(|errors| ReplError {
-                stage: "plugin",
+                stage: "source preparation",
                 message: format!("{errors:?}"),
             })?;
         let mut resolver = Resolver::with_seeded_bindings(&compiler);
@@ -206,11 +209,7 @@ impl ReplHost {
         let result = match execution {
             Ok(result) => result,
             Err(error) => {
-                self.set_repl_status(started.elapsed(), 1);
-                return Err(ReplError {
-                    stage: "runtime",
-                    message: error.to_string(),
-                });
+                return self.submission_error(error, "runtime", started);
             }
         };
         session_result?;
@@ -222,21 +221,36 @@ impl ReplHost {
             }
         };
         if let Err(error) = printed {
-            self.set_repl_status(started.elapsed(), 1);
-            return Err(ReplError {
-                stage: "output",
-                message: error.to_string(),
-            });
+            return self.submission_error(error, "output", started);
         }
         if let Err(error) = nu_protocol::process::check_exit_status_future(result.exit) {
-            self.set_repl_status(started.elapsed(), 1);
-            return Err(ReplError {
-                stage: "runtime",
-                message: error.to_string(),
-            });
+            return self.submission_error(error, "runtime", started);
         }
         self.set_repl_status(started.elapsed(), 0);
         Ok(SubmissionOutcome::Executed)
+    }
+
+    fn submission_error(
+        &mut self,
+        error: ShellError,
+        stage: &'static str,
+        started: Instant,
+    ) -> Result<SubmissionOutcome, ReplError> {
+        if let ShellError::Exit { code, abort } = error {
+            self.set_repl_status(started.elapsed(), code);
+            nu_engine::exit::kill_all_jobs(&self.engine.jobs);
+            #[cfg(feature = "plugin")]
+            if let Err(error) = crate::plugins::stop_plugins(&self.engine) {
+                nu_protocol::report_shell_error(Some(&self.stack), &self.engine, &error);
+            }
+            Ok(SubmissionOutcome::Exit { code, abort })
+        } else {
+            self.set_repl_status(started.elapsed(), 1);
+            Err(ReplError {
+                stage,
+                message: error.to_string(),
+            })
+        }
     }
 
     fn set_repl_status(&mut self, elapsed: std::time::Duration, exit_code: i32) {
@@ -309,9 +323,10 @@ impl ReplHost {
     }
 }
 
-#[cfg(feature = "plugin")]
 impl Drop for ReplHost {
     fn drop(&mut self) {
+        nu_engine::exit::kill_all_jobs(&self.engine.jobs);
+        #[cfg(feature = "plugin")]
         let _ = crate::plugins::stop_plugins(&self.engine);
     }
 }
@@ -349,16 +364,17 @@ mod terminal {
     }
 
     /// Run the interactive Reedline loop using the local parser submission path.
-    pub fn run() -> Result<(), ReplError> {
+    /// Returns the requested exit status, or zero after Ctrl-D.
+    pub fn run() -> Result<i32, ReplError> {
         run_host(ReplHost::new()?)
     }
 
     #[cfg(feature = "plugin")]
-    pub fn run_with_plugins(options: &crate::plugins::PluginOptions) -> Result<(), ReplError> {
+    pub fn run_with_plugins(options: &crate::plugins::PluginOptions) -> Result<i32, ReplError> {
         run_host(ReplHost::with_plugins(options)?)
     }
 
-    fn run_host(mut host: ReplHost) -> Result<(), ReplError> {
+    fn run_host(mut host: ReplHost) -> Result<i32, ReplError> {
         #[cfg(feature = "plugin")]
         let _plugin_signals =
             crate::plugin_signals::install_ctrlc(&mut host.engine).map_err(|error| ReplError {
@@ -391,8 +407,10 @@ mod terminal {
         loop {
             match editor.read_line(&prompt) {
                 Ok(Signal::Success(line)) => {
-                    if let Err(error) = host.submit(&line) {
-                        eprintln!("{error}");
+                    match host.submit(&line) {
+                        Ok(SubmissionOutcome::Exit { code, .. }) => return Ok(code),
+                        Err(error) => eprintln!("{error}"),
+                        Ok(_) => {}
                     }
                     *shared.lock().expect("completion session lock") =
                         host.completion_session().clone();
@@ -411,7 +429,7 @@ mod terminal {
                 }
             }
         }
-        Ok(())
+        Ok(0)
     }
 }
 

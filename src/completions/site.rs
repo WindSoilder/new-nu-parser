@@ -197,7 +197,7 @@ impl SiteQuery<'_> {
                     self.visit(value, site, SiteKind::Argument);
                 }
             }
-            AstNode::Call(call) => {
+            AstNode::Call(call) | AstNode::PluginUse(call) => {
                 let parts = &self.compiler.calls[call.get()].parts;
                 site.enclosing_call = Some(node);
                 site.preceding_flag = None;
@@ -239,6 +239,16 @@ impl SiteQuery<'_> {
                             SiteKind::Argument
                         },
                     );
+                }
+            }
+            AstNode::Use { head, members } | AstNode::Hide { head, members } => {
+                let nodes: Vec<_> = std::iter::once(head)
+                    .chain(self.compiler.calls[members.get()].parts.iter().copied())
+                    .collect();
+                if let Some(touched) = self.touched(&nodes) {
+                    self.visit(touched, site, SiteKind::Argument);
+                } else {
+                    self.point(site, SiteKind::Argument);
                 }
             }
             AstNode::StringInterp(interp) => {
@@ -311,7 +321,51 @@ fn is_flag(node: &AstNode) -> bool {
 pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
     match *compiler.get_node(node) {
         AstNode::Block(id) => compiler.blocks[id.get()].nodes.clone(),
-        AstNode::Call(id) => compiler.calls[id.get()].parts.clone(),
+        AstNode::Call(id) | AstNode::PluginUse(id) => compiler.calls[id.get()].parts.clone(),
+        AstNode::Module { name, block } => std::iter::once(name)
+            .chain(block)
+            .chain(
+                compiler
+                    .prepared_sources
+                    .get(&node)
+                    .map(|source| source.root),
+            )
+            .collect(),
+        AstNode::Use { head, members } | AstNode::Hide { head, members } => std::iter::once(head)
+            .chain(compiler.calls[members.get()].parts.iter().copied())
+            .chain(
+                compiler
+                    .prepared_sources
+                    .get(&node)
+                    .map(|source| source.root),
+            )
+            .collect(),
+        AstNode::Overlay(action) => action
+            .children()
+            .into_iter()
+            .chain(compiler.prepared_sources.get(&node).map(|s| s.root))
+            .collect(),
+        AstNode::Export(inner) => inner.into_iter().collect(),
+        AstNode::ExportEnv { block } => vec![block],
+        AstNode::Source { path, .. } => std::iter::once(path)
+            .chain(
+                compiler
+                    .prepared_sources
+                    .get(&node)
+                    .map(|source| source.root),
+            )
+            .collect(),
+        AstNode::Run { arguments, .. } => compiler.calls[arguments.get()]
+            .parts
+            .iter()
+            .copied()
+            .chain(
+                compiler
+                    .prepared_sources
+                    .get(&node)
+                    .map(|source| source.root),
+            )
+            .collect(),
         AstNode::Params(id) => compiler.params[id.get()].nodes.clone(),
         AstNode::InOutTypes(id) => compiler.in_out_types[id.get()].nodes.clone(),
         AstNode::TypeArgs(id) => compiler.type_args[id.get()].args.clone(),
@@ -340,10 +394,19 @@ pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
             ty,
             initializer,
             ..
+        }
+        | AstNode::Const {
+            variable_name,
+            ty,
+            initializer,
         } => std::iter::once(variable_name)
             .chain(ty)
             .chain([initializer])
             .collect(),
+        AstNode::TypeAlias { name, ty } => vec![name, ty],
+        AstNode::Collect { closure, .. } => closure.into_iter().collect(),
+        AstNode::Where { predicate } | AstNode::Not(predicate) => vec![predicate],
+        AstNode::RowCondition { block, .. } => vec![block],
         AstNode::While { condition, block } => vec![condition, block],
         AstNode::For {
             variable,
@@ -351,7 +414,7 @@ pub(crate) fn children(compiler: &Compiler, node: NodeId) -> Vec<NodeId> {
             block,
         } => vec![variable, range, block],
         AstNode::Loop { block } => vec![block],
-        AstNode::Return(inner) => inner.into_iter().collect(),
+        AstNode::Return(inner) | AstNode::Exit { code: inner, .. } => inner.into_iter().collect(),
         AstNode::Def {
             attributes,
             name,
