@@ -21,6 +21,7 @@ pub struct InOutType {
 }
 
 /// A type variable used for type inference
+#[derive(Clone)]
 pub struct TypeVar {
     lower_bound: TypeId,
     upper_bound: TypeId,
@@ -432,6 +433,15 @@ impl<'a> Typechecker<'a> {
     }
 
     fn typecheck_expr(&mut self, node_id: NodeId, expected: TypeId) -> TypeId {
+        self.typecheck_expr_with_input(node_id, expected, NOTHING_TYPE)
+    }
+
+    fn typecheck_expr_with_input(
+        &mut self,
+        node_id: NodeId,
+        expected: TypeId,
+        pipeline_input: TypeId,
+    ) -> TypeId {
         let error_count = self.errors.len();
         let ty_id = match self.compiler.ast_nodes[node_id.get()] {
             AstNode::Null => NOTHING_TYPE,
@@ -537,20 +547,24 @@ impl<'a> Typechecker<'a> {
             AstNode::Pipeline(pipeline_id) => {
                 let pipeline = &self.compiler.pipelines[pipeline_id.get()];
                 let expressions = pipeline.get_expressions();
-                for inner in expressions {
-                    self.typecheck_expr(*inner, TOP_TYPE);
+                let mut input = NOTHING_TYPE;
+                for (index, inner) in expressions.iter().enumerate() {
+                    let inner_expected = if index + 1 == expressions.len() {
+                        expected
+                    } else {
+                        TOP_TYPE
+                    };
+                    input = self.typecheck_expr_with_input(*inner, inner_expected, input);
                 }
 
                 // pipeline type is the type of the last expression, since blocks
                 // by themselves aren't supposed to be typed
-                expressions
-                    .last()
-                    .map_or(NONE_TYPE, |node_id| self.type_id_of(*node_id))
+                expressions.last().map_or(NONE_TYPE, |_| input)
             }
             AstNode::PipeElement {
                 expr,
                 redirection: _,
-            } => self.typecheck_expr(expr, expected),
+            } => self.typecheck_expr_with_input(expr, expected, pipeline_input),
             AstNode::Closure { params, block } => {
                 // TODO: input/output types
                 if let Some(params_node_id) = params {
@@ -610,7 +624,7 @@ impl<'a> Typechecker<'a> {
             }
             AstNode::Call(_) => {
                 let parts = self.compiler.get_call(node_id).parts.clone();
-                self.typecheck_call(&parts, node_id)
+                self.typecheck_call(&parts, node_id, pipeline_input)
             }
             AstNode::Match(_) => {
                 let match_node = self.compiler.get_match(node_id);
@@ -964,13 +978,12 @@ impl<'a> Typechecker<'a> {
             }];
         } else {
             let block_out_type = self.type_id_of(block);
-            let mut in_out_type_matched = false;
-            for io in &in_out_types {
-                if self.constrain_subtype(block_out_type, io.out_type) {
-                    in_out_type_matched = true;
-                    break;
-                }
-            }
+            let declared_outputs = in_out_types
+                .iter()
+                .map(|io| io.out_type)
+                .collect::<HashSet<_>>();
+            let declared_output = self.create_oneof(declared_outputs);
+            let in_out_type_matched = self.constrain_subtype(block_out_type, declared_output);
             if !in_out_type_matched {
                 self.error(
                     format!(
@@ -1068,36 +1081,60 @@ impl<'a> Typechecker<'a> {
             ResolvedArg::SwitchFlagParam { .. } => {}
         }
     }
-    fn typecheck_call(&mut self, parts: &[NodeId], node_id: NodeId) -> TypeId {
+    fn typecheck_call(
+        &mut self,
+        parts: &[NodeId],
+        node_id: NodeId,
+        pipeline_input: TypeId,
+    ) -> TypeId {
         if let Some(call_resolution) = self.compiler.call_resolution.get(&node_id) {
             let Decl::Custom(decl_id) = call_resolution.decl_id else {
                 unimplemented!("doesn't implement for bulit in id yet")
             };
             let decl_info = call_resolution.get_custom_decl_info(self.compiler);
 
-            let type_substs = if let Some(type_params) = &decl_info.type_params {
-                let mut type_substs = HashMap::new();
-                for type_param in &self.compiler.get_params(*type_params).nodes {
-                    let type_decl_id = self.compiler.type_resolution[type_param];
-                    let var = self.new_typevar(BOTTOM_TYPE, TOP_TYPE);
-                    type_substs.insert(type_decl_id, var);
+            let signatures = self.decl_types[decl_id.get()].clone();
+            let mut matches = Vec::new();
+            for io in signatures {
+                let type_var_checkpoint = self.type_vars.clone();
+                let type_substs = self.instantiate_type_params(decl_info.type_params);
+                let in_type = self.subst(io.in_type, &type_substs);
+                if self.constrain_subtype(pipeline_input, in_type) {
+                    matches.push((io.out_type, type_substs));
+                } else {
+                    self.type_vars.clone_from(&type_var_checkpoint);
                 }
-                type_substs
-            } else {
-                HashMap::new()
-            };
-
-            for resolved_arg in call_resolution.resolved.iter() {
-                self.typecheck_arg(resolved_arg, &type_substs);
             }
 
-            // TODO base this on pipeline input type
-            let out_types = self.decl_types[decl_id.get()]
-                .clone()
-                .iter()
-                .map(|io| self.subst(io.out_type, &type_substs))
-                .collect();
-            self.create_oneof(out_types)
+            if matches.is_empty() {
+                self.error(
+                    format!(
+                        "Pipeline input type `{}` does not match any of the command input types: `{}`",
+                        self.type_to_string(pipeline_input),
+                        self.decl_types[decl_id.get()]
+                            .iter()
+                            .map(|io| self.type_to_string(io.in_type))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    node_id,
+                );
+                ERROR_TYPE
+            } else {
+                let arg_substs = matches
+                    .first()
+                    .map(|(_, substs)| substs.clone())
+                    .unwrap_or_default();
+                for resolved_arg in call_resolution.resolved.iter() {
+                    self.typecheck_arg(resolved_arg, &arg_substs);
+                }
+
+                let out_types = matches
+                    .into_iter()
+                    .map(|(out_type, substs)| self.subst(out_type, &substs))
+                    .collect();
+                self.create_oneof(out_types)
+            }
         } else {
             // external call
             for part in &parts[1..] {
@@ -1110,6 +1147,21 @@ impl<'a> Typechecker<'a> {
 
             BYTE_STREAM_TYPE
         }
+    }
+
+    fn instantiate_type_params(
+        &mut self,
+        type_params: Option<NodeId>,
+    ) -> HashMap<TypeDeclId, TypeVarId> {
+        let mut type_substs = HashMap::new();
+        if let Some(type_params) = type_params {
+            for type_param in &self.compiler.get_params(type_params).nodes {
+                let type_decl_id = self.compiler.type_resolution[type_param];
+                let var = self.new_typevar(BOTTOM_TYPE, TOP_TYPE);
+                type_substs.insert(type_decl_id, var);
+            }
+        }
+        type_substs
     }
 
     fn typecheck_let(

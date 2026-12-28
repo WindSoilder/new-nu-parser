@@ -161,13 +161,13 @@ Tasks:
 - Give switches a boolean type.
 - Add builtin-command handling instead of the current unimplemented!.
 
-### P1 — Implement pipeline input/output selection
+### P1 — Implement pipeline input/output selection (Done)
 
 Relevant test:
 
 - typecheck_pipelines.nu
 
-Current pipelines typecheck every element independently with top, and calls union every declared output type. This makes valid overloads fail and invalid pipeline inputs pass.
+Pipelines now pass each element's output to the next call, which selects only compatible declared input/output pairs. A call with no compatible input reports a type error.
 
 Required flow:
 

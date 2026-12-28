@@ -1,0 +1,71 @@
+---
+source: src/test.rs
+assertion_line: 77
+expression: evaluate_example(path)
+input_file: tests/typecheck_ranges.nu
+---
+==== COMPILER ====
+0: Variable (38 to 45) "bounded"
+1: Float (48 to 50) "1."
+2: PipeElement { expr: NodeId(1), redirection: None } (48 to 50)
+3: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } (34 to 50)
+4: Float (50 to 53) ".10"
+5: Variable (58 to 63) "start"
+6: Int (66 to 67) "1"
+7: PipeElement { expr: NodeId(6), redirection: None } (66 to 67)
+8: Let { variable_name: NodeId(5), ty: None, initializer: NodeId(7), is_mutable: false } (54 to 67)
+9: Variable (72 to 75) "end"
+10: Int (78 to 80) "10"
+11: PipeElement { expr: NodeId(10), redirection: None } (78 to 80)
+12: Let { variable_name: NodeId(9), ty: None, initializer: NodeId(11), is_mutable: false } (68 to 80)
+13: Variable (85 to 101) "variable_bounded"
+14: Variable (104 to 110) "$start"
+15: Variable (112 to 116) "$end"
+16: Range { lhs: NodeId(14), rhs: NodeId(15) } (104 to 116)
+17: PipeElement { expr: NodeId(16), redirection: None } (104 to 116)
+18: Let { variable_name: NodeId(13), ty: None, initializer: NodeId(17), is_mutable: false } (81 to 116)
+19: Variable (173 to 182) "bad_start"
+20: String (185 to 190) ""one""
+21: Int (192 to 194) "10"
+22: Range { lhs: NodeId(20), rhs: NodeId(21) } (185 to 194)
+23: PipeElement { expr: NodeId(22), redirection: None } (185 to 194)
+24: Let { variable_name: NodeId(19), ty: None, initializer: NodeId(23), is_mutable: false } (169 to 194)
+25: Block(BlockId(0)) (0 to 195) - sub_nodes: 3,4,8,12,18,24
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(25)
+  variables: [ bad_start: NodeId(19), bounded: NodeId(0), end: NodeId(9), start: NodeId(5), variable_bounded: NodeId(13) ]
+==== TYPES ====
+0: float
+1: float
+2: float
+3: ()
+4: float
+5: int
+6: int
+7: int
+8: ()
+9: int
+10: int
+11: int
+12: ()
+13: error
+14: unknown
+15: unknown
+16: error
+17: error
+18: ()
+19: error
+20: unknown
+21: unknown
+22: error
+23: error
+24: ()
+25: ()
+==== TYPE ERRORS ====
+Error (NodeId 16): Expected an expression to typecheck, got 'Range { lhs: NodeId(14), rhs: NodeId(15) }'
+Error (NodeId 22): Expected an expression to typecheck, got 'Range { lhs: NodeId(20), rhs: NodeId(21) }'
+==== IR ====
+register_count: 0
+file_count: 0
+==== IR ERRORS ====
+Error (NodeId 3): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } not suported yet

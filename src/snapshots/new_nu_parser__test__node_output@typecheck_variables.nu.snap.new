@@ -1,0 +1,132 @@
+---
+source: src/test.rs
+assertion_line: 77
+expression: evaluate_example(path)
+input_file: tests/typecheck_variables.nu
+---
+==== COMPILER ====
+0: Variable (60 to 67) "integer"
+1: Int (70 to 72) "42"
+2: PipeElement { expr: NodeId(1), redirection: None } (70 to 72)
+3: Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } (56 to 72)
+4: Variable (77 to 91) "copied_integer"
+5: Variable (94 to 102) "$integer"
+6: PipeElement { expr: NodeId(5), redirection: None } (94 to 102)
+7: Let { variable_name: NodeId(4), ty: None, initializer: NodeId(6), is_mutable: false } (73 to 102)
+8: Variable (107 to 121) "widened_number"
+9: Name (123 to 129) "number"
+10: Type { name: NodeId(9), args: None, optional: false } (123 to 129)
+11: Variable (132 to 147) "$copied_integer"
+12: PipeElement { expr: NodeId(11), redirection: None } (132 to 147)
+13: Let { variable_name: NodeId(8), ty: Some(NodeId(10)), initializer: NodeId(12), is_mutable: false } (103 to 147)
+14: Variable (195 to 210) "selected_number"
+15: True (216 to 220)
+16: Variable (223 to 231) "$integer"
+17: Block(BlockId(0)) (221 to 234) - sub_nodes: 16
+18: Float (241 to 244) "2.5"
+19: Block(BlockId(1)) (239 to 246) - sub_nodes: 18
+20: If { condition: NodeId(15), then_block: NodeId(17), else_block: Some(NodeId(19)) } (213 to 246)
+21: PipeElement { expr: NodeId(20), redirection: None } (213 to 246)
+22: Let { variable_name: NodeId(14), ty: None, initializer: NodeId(21), is_mutable: false } (191 to 246)
+23: Variable (304 to 317) "integer_items"
+24: Int (321 to 322) "1"
+25: Int (324 to 325) "2"
+26: Int (327 to 328) "3"
+27: List(ListId(0)) (320 to 328) - sub_nodes: 24,25,26
+28: PipeElement { expr: NodeId(27), redirection: None } (320 to 329)
+29: Let { variable_name: NodeId(23), ty: None, initializer: NodeId(28), is_mutable: false } (300 to 329)
+30: Variable (334 to 338) "item"
+31: Variable (342 to 356) "$integer_items"
+32: Variable (365 to 376) "copied_item"
+33: Variable (379 to 384) "$item"
+34: PipeElement { expr: NodeId(33), redirection: None } (379 to 384)
+35: Let { variable_name: NodeId(32), ty: None, initializer: NodeId(34), is_mutable: false } (361 to 384)
+36: Block(BlockId(2)) (357 to 386) - sub_nodes: 35
+37: For { variable: NodeId(30), range: NodeId(31), block: NodeId(36) } (330 to 386)
+38: Variable (461 to 474) "before_shadow"
+39: Variable (477 to 485) "$integer"
+40: PipeElement { expr: NodeId(39), redirection: None } (477 to 485)
+41: Let { variable_name: NodeId(38), ty: None, initializer: NodeId(40), is_mutable: false } (457 to 485)
+42: Variable (490 to 497) "integer"
+43: String (500 to 510) ""shadowed""
+44: PipeElement { expr: NodeId(43), redirection: None } (500 to 510)
+45: Let { variable_name: NodeId(42), ty: None, initializer: NodeId(44), is_mutable: false } (486 to 510)
+46: Variable (515 to 527) "after_shadow"
+47: Variable (530 to 538) "$integer"
+48: PipeElement { expr: NodeId(47), redirection: None } (530 to 538)
+49: Let { variable_name: NodeId(46), ty: None, initializer: NodeId(48), is_mutable: false } (511 to 538)
+50: Variable (540 to 555) "$copied_integer"
+51: Variable (556 to 571) "$widened_number"
+52: Variable (572 to 588) "$selected_number"
+53: Variable (589 to 603) "$before_shadow"
+54: Variable (604 to 617) "$after_shadow"
+55: Block(BlockId(3)) (0 to 618) - sub_nodes: 3,7,...,53,54
+==== SCOPE ====
+0: Frame Scope, node_id: NodeId(55)
+  variables: [ after_shadow: NodeId(46), before_shadow: NodeId(38), copied_integer: NodeId(4), integer: NodeId(42), integer_items: NodeId(23), selected_number: NodeId(14), widened_number: NodeId(8) ]
+1: Frame Scope, node_id: NodeId(17) (empty)
+2: Frame Scope, node_id: NodeId(19) (empty)
+3: Frame Scope, node_id: NodeId(36)
+  variables: [ copied_item: NodeId(32), item: NodeId(30) ]
+==== TYPES ====
+0: int
+1: int
+2: int
+3: ()
+4: int
+5: int
+6: int
+7: ()
+8: number
+9: unknown
+10: number
+11: int
+12: int
+13: ()
+14: number
+15: bool
+16: int
+17: int
+18: float
+19: float
+20: number
+21: number
+22: ()
+23: list<int>
+24: int
+25: int
+26: int
+27: list<int>
+28: list<int>
+29: ()
+30: int
+31: list<int>
+32: int
+33: int
+34: int
+35: ()
+36: ()
+37: ()
+38: int
+39: int
+40: int
+41: ()
+42: string
+43: string
+44: string
+45: ()
+46: string
+47: string
+48: string
+49: ()
+50: int
+51: number
+52: number
+53: int
+54: string
+55: string
+==== IR ====
+register_count: 0
+file_count: 0
+==== IR ERRORS ====
+Error (NodeId 3): node Let { variable_name: NodeId(0), ty: None, initializer: NodeId(2), is_mutable: false } not suported yet
