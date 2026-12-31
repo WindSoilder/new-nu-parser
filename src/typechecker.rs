@@ -100,6 +100,12 @@ pub const ERROR_TYPE: TypeId = TypeId::new(15);
 pub const TOP_TYPE: TypeId = TypeId::new(16);
 pub const BOTTOM_TYPE: TypeId = TypeId::new(17);
 
+/// Small, non-backtracking scope for one generic call signature.
+struct CallInference {
+    first_var: usize,
+    ambiguous: bool,
+}
+
 pub struct Typechecker<'a> {
     /// Immutable reference to a compiler after the name binding pass
     compiler: &'a Compiler,
@@ -120,6 +126,7 @@ pub struct Typechecker<'a> {
     pub allof_types: Vec<HashSet<TypeId>>,
     /// Type variables, indexed by TypeVarId
     pub type_vars: Vec<TypeVar>,
+    call_inference: Option<CallInference>,
     /// Type of each Variable in compiler.variables, indexed by VarId
     pub variable_types: Vec<TypeId>,
     /// Input/output type pairs of each declaration in compiler.decls, indexed by DeclId
@@ -159,6 +166,7 @@ impl<'a> Typechecker<'a> {
             oneof_types: Vec::new(),
             allof_types: Vec::new(),
             type_vars: Vec::new(),
+            call_inference: None,
             variable_types: vec![UNKNOWN_TYPE; compiler.variables.len()],
             decl_types: vec![
                 vec![InOutType {
@@ -1093,20 +1101,77 @@ impl<'a> Typechecker<'a> {
             };
             let decl_info = call_resolution.get_custom_decl_info(self.compiler);
 
-            let signatures = self.decl_types[decl_id.get()].clone();
-            let mut matches = Vec::new();
-            for io in signatures {
-                let type_var_checkpoint = self.type_vars.clone();
-                let type_substs = self.instantiate_type_params(decl_info.type_params);
-                let in_type = self.subst(io.in_type, &type_substs);
-                if self.constrain_subtype(pipeline_input, in_type) {
-                    matches.push((io.out_type, type_substs));
-                } else {
-                    self.type_vars.clone_from(&type_var_checkpoint);
+            let pipeline_input = self.call_evidence(pipeline_input);
+            let mut signatures = self.decl_types[decl_id.get()].clone();
+            for io in &mut signatures {
+                io.in_type = self.call_evidence(io.in_type);
+                io.out_type = self.call_evidence(io.out_type);
+            }
+            let mut out_types = HashSet::new();
+            if decl_info.type_params.is_none() {
+                // Concrete calls need neither fresh variables nor solver checkpoints.
+                for io in signatures {
+                    if self.is_subtype(pipeline_input, io.in_type) {
+                        out_types.insert(io.out_type);
+                    }
+                }
+                if !out_types.is_empty() {
+                    for arg in &call_resolution.resolved {
+                        self.typecheck_arg(arg, &HashMap::new());
+                    }
+                }
+            } else {
+                // Evaluate each argument once, before opening any candidate-local inference
+                // scope. Nested calls finish their own inference before we use their types.
+                let args = self.call_arg_types(&call_resolution.resolved);
+                for io in signatures {
+                    let first_var = self.type_vars.len();
+                    let first_type = self.types.len();
+                    debug_assert!(self.call_inference.is_none());
+                    self.call_inference = Some(CallInference {
+                        first_var,
+                        ambiguous: false,
+                    });
+                    let substs = self.instantiate_type_params(decl_info.type_params);
+                    let input = self.subst(io.in_type, &substs);
+                    let input_matches = self.constrain_subtype(pipeline_input, input);
+                    let mut mismatches = Vec::new();
+                    if input_matches {
+                        for &(arg, declared, actual) in &args {
+                            let expected = self.subst(declared, &substs);
+                            if !self.constrain_subtype(actual, expected) {
+                                mismatches.push((arg, expected, actual));
+                            }
+                        }
+                    }
+                    let output = self.subst(io.out_type, &substs);
+                    let ambiguous = self.call_inference.as_ref().unwrap().ambiguous;
+                    self.finish_call_inference(first_var, first_type);
+                    if input_matches {
+                        if ambiguous {
+                            self.error(
+                                "Cannot infer generic call unambiguously through union alternatives; output uses conservative upper bounds",
+                                node_id,
+                            );
+                        }
+                        // Do not prune input-compatible signatures using arguments: that
+                        // would silently narrow ambiguous outputs and hide mismatches.
+                        out_types.insert(output);
+                        for (arg, expected, actual) in mismatches {
+                            self.error(
+                                format!(
+                                    "Expected {}, got {}",
+                                    self.type_to_string(expected),
+                                    self.type_to_string(actual),
+                                ),
+                                arg,
+                            );
+                        }
+                    }
                 }
             }
 
-            if matches.is_empty() {
+            if out_types.is_empty() {
                 self.error(
                     format!(
                         "Pipeline input type `{}` does not match any of the command input types: `{}`",
@@ -1121,18 +1186,6 @@ impl<'a> Typechecker<'a> {
                 );
                 ERROR_TYPE
             } else {
-                let arg_substs = matches
-                    .first()
-                    .map(|(_, substs)| substs.clone())
-                    .unwrap_or_default();
-                for resolved_arg in call_resolution.resolved.iter() {
-                    self.typecheck_arg(resolved_arg, &arg_substs);
-                }
-
-                let out_types = matches
-                    .into_iter()
-                    .map(|(out_type, substs)| self.subst(out_type, &substs))
-                    .collect();
                 self.create_oneof(out_types)
             }
         } else {
@@ -1147,6 +1200,76 @@ impl<'a> Typechecker<'a> {
 
             BYTE_STREAM_TYPE
         }
+    }
+
+    /// Freeze evidence from variables created outside this candidate, e.g. by `++`.
+    /// Their lower bounds are the inferred value types chosen by the final sweep;
+    /// using upper bounds would discard known element types (list<int> -> list<top>).
+    /// This traverses only the referenced type graph, allocates resolved composites
+    /// as needed, and never changes an existing variable's bounds or type slots.
+    fn call_evidence(&mut self, ty: TypeId) -> TypeId {
+        if self.type_vars.is_empty() {
+            ty
+        } else {
+            debug_assert!(self.call_inference.is_none());
+            self.eliminate_type_vars(ty, TypeVarId::ZERO, true)
+        }
+    }
+
+    /// Infer argument expressions once for generic calls; constraints are then replayed
+    /// against each candidate's fresh parameter types, not against one chosen signature.
+    fn call_arg_types(&mut self, args: &[ResolvedArg]) -> Vec<(NodeId, TypeId, TypeId)> {
+        let mut result = Vec::new();
+        for arg in args {
+            let (param, values) = match arg {
+                ResolvedArg::RequiedPosParam { param, value } => (param, vec![*value]),
+                ResolvedArg::FlagParam { param, value }
+                | ResolvedArg::OptionalPosParam { param, value } => {
+                    (param, value.iter().copied().collect())
+                }
+                ResolvedArg::RestParam { param, values } => (param, values.clone()),
+                ResolvedArg::SwitchFlagParam { .. } => continue,
+            };
+            let ResolvedParam::Custom(param) = param else {
+                todo!("builtin param typechecking not implemented yet");
+            };
+            let expected = self.call_evidence(self.type_id_of(*param));
+            for value in values {
+                self.check_arg_type(value, TOP_TYPE);
+                let actual = self.call_evidence(self.type_id_of(value));
+                result.push((value, expected, actual));
+            }
+        }
+        result
+    }
+
+    /// Close a candidate-local inference scope without rolling back any type arenas.
+    /// All new Var slots (including those from failed candidates) are materialized
+    /// before their variables are released. Composite types keep valid, stable IDs.
+    /// No node/argument is checked while this scope is open. Boundary evidence has
+    /// already resolved older variables, so constraints only touch fresh variables
+    /// and no older inference state needs to be copied.
+    fn finish_call_inference(&mut self, first_var: usize, first_type: usize) {
+        let ambiguous = self
+            .call_inference
+            .take()
+            .is_some_and(|scope| scope.ambiguous);
+        for i in first_var..self.type_vars.len() {
+            if ambiguous || self.type_vars[i].lower_bound == BOTTOM_TYPE {
+                // No evidence is not evidence of an impossible result. Preserve a
+                // conservative upper bound instead of leaking bottom into the output.
+                self.type_vars[i].lower_bound = self.type_vars[i].upper_bound;
+            }
+        }
+        let end = self.types.len();
+        for i in first_type..end {
+            if matches!(self.types[i], Type::Var(_)) {
+                let solved =
+                    self.eliminate_type_vars(TypeId::new(i), TypeVarId::new(first_var), true);
+                self.types[i] = self.types[solved.get()];
+            }
+        }
+        self.type_vars.truncate(first_var);
     }
 
     fn instantiate_type_params(
@@ -1582,6 +1705,11 @@ impl<'a> Typechecker<'a> {
                 j == supe_fields.len()
             }
             (Type::Var(var_id), _) => {
+                debug_assert!(
+                    self.call_inference
+                        .as_ref()
+                        .is_none_or(|scope| var_id.get() >= scope.first_var)
+                );
                 let lb = self.type_vars[var_id.get()].lower_bound;
                 let ub = self.type_vars[var_id.get()].upper_bound;
                 let mut types = HashSet::new();
@@ -1603,6 +1731,11 @@ impl<'a> Typechecker<'a> {
                 }
             }
             (_, Type::Var(var_id)) => {
+                debug_assert!(
+                    self.call_inference
+                        .as_ref()
+                        .is_none_or(|scope| var_id.get() >= scope.first_var)
+                );
                 let lb = self.type_vars[var_id.get()].lower_bound;
                 let ub = self.type_vars[var_id.get()].upper_bound;
                 let mut types = HashSet::new();
@@ -1628,11 +1761,33 @@ impl<'a> Typechecker<'a> {
                 .iter()
                 .all(|ty| self.constrain_subtype(*ty, supe_id)),
             (_, Type::OneOf(id)) => {
-                // TODO: actually add constraints?
-                self.oneof_types[id.get()]
-                    .clone()
-                    .iter()
-                    .any(|ty| self.is_subtype(sub_id, *ty))
+                let alternatives = self.oneof_types[id.get()].clone();
+                if alternatives.iter().any(|ty| self.is_subtype(sub_id, *ty)) {
+                    return true;
+                }
+                let Some(scope) = &self.call_inference else {
+                    return false;
+                };
+                let first_var = TypeVarId::new(scope.first_var);
+                // Test only conservative upper bounds, never speculative mutations.
+                // One viable arm needs no search; several require a solver we
+                // deliberately do not implement. Retain the candidate, diagnose the
+                // ambiguity, and widen its outputs rather than falsely pruning it.
+                let viable = alternatives
+                    .into_iter()
+                    .filter(|ty| {
+                        let upper = self.eliminate_type_vars(*ty, first_var, false);
+                        self.is_subtype(sub_id, upper)
+                    })
+                    .collect::<Vec<_>>();
+                match viable.as_slice() {
+                    [] => false,
+                    [only] => self.constrain_subtype(sub_id, *only),
+                    _ => {
+                        self.call_inference.as_mut().unwrap().ambiguous = true;
+                        true
+                    }
+                }
             }
             (sub, supe) if sub == supe => true,
             _ => false,
@@ -2273,5 +2428,379 @@ impl<'a> Typechecker<'a> {
             .collect::<HashSet<_>>();
 
         self.create_oneof(inters)
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::*;
+    use crate::{lexer::lex, parser::Parser, resolver::Resolver};
+
+    fn check(source: &str, test: impl FnOnce(&Compiler, &Typechecker<'_>)) {
+        let mut compiler = Compiler::new();
+        compiler.add_file("call-test.nu", source.as_bytes());
+        let (tokens, error) = lex(source.as_bytes(), 0);
+        assert!(error.is_ok(), "{error:?}");
+        compiler = Parser::new(compiler, tokens).parse();
+        assert!(compiler.errors.is_empty(), "{}", compiler.display_state());
+        let mut resolver = Resolver::new(&compiler);
+        resolver.resolve();
+        assert!(resolver.errors.is_empty(), "{}", resolver.display_state());
+        compiler.merge_name_bindings(resolver.to_name_bindings());
+        let mut checker = Typechecker::new(&compiler);
+        checker.typecheck();
+        // Operator variables may remain, but candidate-local Var slots must not
+        // survive the final sweep, including unreachable arena slots.
+        if !compiler
+            .ast_nodes
+            .iter()
+            .any(|node| matches!(node, AstNode::Append))
+        {
+            assert!(checker.type_vars.is_empty());
+        }
+        assert!(checker.call_inference.is_none());
+        assert!(!checker.types.iter().any(|ty| matches!(ty, Type::Var(_))));
+        test(&compiler, &checker);
+    }
+
+    fn binding(compiler: &Compiler, checker: &Typechecker<'_>, name: &str) -> TypeId {
+        let (_, var) = compiler
+            .var_resolution
+            .iter()
+            .find(|(node, _)| compiler.get_span_contents(**node) == name.as_bytes())
+            .unwrap_or_else(|| panic!("missing binding {name}"));
+        checker.variable_types[var.get()]
+    }
+
+    fn errors<'a>(checker: &'a Typechecker<'_>) -> Vec<&'a str> {
+        checker.errors.iter().map(|e| e.message.as_str()).collect()
+    }
+
+    #[test]
+    fn operator_inference_is_resolved_for_generic_and_concrete_pipeline_inputs() {
+        check(
+            "def f<T> [] : list<T> -> int { 1 }\n\
+             def concrete [] : list<int> -> string { \"ok\" }\n\
+             let x = [1] ++ [2]\nlet y = $x | f\n\
+             let z = $x | concrete\nlet again = $x | f",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                assert_eq!(tc.type_to_string(binding(c, tc, "x")), "list<int>");
+                assert_eq!(tc.type_to_string(binding(c, tc, "y")), "int");
+                assert_eq!(tc.type_to_string(binding(c, tc, "z")), "string");
+                assert_eq!(tc.type_to_string(binding(c, tc, "again")), "int");
+                assert_eq!(tc.type_vars.len(), 1); // Only the append variable remains.
+                assert_eq!(tc.type_to_string(tc.type_vars[0].lower_bound), "list<int>");
+                assert_eq!(tc.type_to_string(tc.type_vars[0].upper_bound), "list<top>");
+            },
+        );
+    }
+
+    #[test]
+    fn operator_argument_and_nested_evidence_preserve_old_bounds_across_candidates() {
+        check(
+            "def choose<T> [arg: list<T>] : [record<a: list<T>, z: string> -> bool, record<a: list<T>> -> int, any -> T] { 1 }\n\
+             def ints [] : list<int> -> int { 1 }\n\
+             def strings [] : list<string> -> string { \"ok\" }\n\
+             let x = [1] ++ [2]\nlet words = [\"a\"] ++ [\"b\"]\n\
+             let y = {a: $x, z: 1} | choose $words\n\
+             let again = {a: $x, z: 1} | choose $words\n\
+             let after = $x | ints\nlet other = $words | strings\n\
+             $x | strings",
+            |c, tc| {
+                assert_eq!(tc.errors.len(), 1, "{:?}", errors(tc));
+                assert!(
+                    tc.errors[0]
+                        .message
+                        .starts_with("Pipeline input type `list<int>`")
+                );
+                for name in ["y", "again"] {
+                    let ty = binding(c, tc, name);
+                    assert!(tc.is_subtype(INT_TYPE, ty));
+                    assert!(tc.is_subtype(STRING_TYPE, ty));
+                    assert!(!tc.is_subtype(ty, INT_TYPE));
+                }
+                assert_eq!(tc.type_to_string(binding(c, tc, "x")), "list<int>");
+                assert_eq!(tc.type_to_string(binding(c, tc, "words")), "list<string>");
+                assert_eq!(tc.type_to_string(binding(c, tc, "after")), "int");
+                assert_eq!(tc.type_to_string(binding(c, tc, "other")), "string");
+                assert_eq!(tc.type_vars.len(), 2);
+                for (var, expected) in tc.type_vars.iter().zip(["list<int>", "list<string>"]) {
+                    assert_eq!(tc.type_to_string(var.lower_bound), expected);
+                    assert_eq!(tc.type_to_string(var.upper_bound), "list<top>");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn operator_arguments_and_inferred_declaration_results_are_materialized() {
+        check(
+            "def id<T> [x: T] : nothing -> T { $x }\n\
+             def make [] { [3] ++ [4] }\n\
+             def generic-make<T> [x: T] { [5] ++ [6] }\n\
+             let values = [1] ++ [2]\nlet a = id $values\n\
+             let b = id ([7] ++ [8])\nlet nested = id {items: $values}\n\
+             let c = make\nlet d = generic-make \"x\"\nlet again = id $values",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                for name in ["values", "a", "b", "c", "d", "again"] {
+                    assert_eq!(tc.type_to_string(binding(c, tc, name)), "list<int>");
+                }
+                assert_eq!(
+                    tc.type_to_string(binding(c, tc, "nested")),
+                    "record<items: list<int>>"
+                );
+                assert_eq!(tc.type_vars.len(), 4);
+                for var in &tc.type_vars {
+                    assert_eq!(tc.type_to_string(var.lower_bound), "list<int>");
+                    assert_eq!(tc.type_to_string(var.upper_bound), "list<top>");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn failed_generic_input_does_not_leave_dangling_variables() {
+        check("def f<T> [] : list<T> -> int { 1 }\n\"x\" | f", |_, tc| {
+            assert_eq!(tc.errors.len(), 1);
+            assert!(
+                tc.errors[0]
+                    .message
+                    .starts_with("Pipeline input type `string` does not match")
+            );
+        });
+        // The first field binds T before the second field rejects the candidate.
+        // Then a new call reuses its variable index without aliasing the old types.
+        check(
+            "def f<T> [x: T] : record<a: T, b: int> -> T { $x }\n\
+             {a: 1, b: \"bad\"} | f 0\n\
+             let result = {a: \"ok\", b: 2} | f \"ok\"",
+            |c, tc| {
+                assert_eq!(tc.errors.len(), 1, "{:?}", errors(tc));
+                assert!(tc.errors[0].message.starts_with("Pipeline input type"));
+                assert_eq!(tc.types[binding(c, tc, "result").get()], Type::String);
+            },
+        );
+    }
+
+    #[test]
+    fn every_matching_generic_output_gets_argument_constraints() {
+        check(
+            "def f<T> [x: T] : [nothing -> int, nothing -> T] { $x }\n\
+             let result = f \"hello\"\nlet rejected: int = f \"hello\"",
+            |c, tc| {
+                let result = binding(c, tc, "result");
+                assert!(tc.is_subtype(INT_TYPE, result));
+                assert!(tc.is_subtype(STRING_TYPE, result));
+                assert!(!tc.is_subtype(result, INT_TYPE));
+                assert_eq!(tc.errors.len(), 1, "{:?}", errors(tc));
+                assert!(tc.errors[0].message.starts_with("Expected int, got oneof<"));
+                assert!(tc.errors[0].message.contains("string"));
+            },
+        );
+    }
+
+    #[test]
+    fn independent_generic_calls_and_then_concrete_calls() {
+        check(
+            "def id<T> [x: T] : nothing -> T { $x }\n\
+             def number [x: int] : nothing -> int { $x }\n\
+             let a = id 1\nlet b = id \"hello\"\n\
+             let c = number 2\nnumber \"bad\"",
+            |c, tc| {
+                assert_eq!(tc.types[binding(c, tc, "a").get()], Type::Int);
+                assert_eq!(tc.types[binding(c, tc, "b").get()], Type::String);
+                assert_eq!(tc.types[binding(c, tc, "c").get()], Type::Int);
+                assert_eq!(errors(tc), ["Expected int, got string"]);
+            },
+        );
+    }
+
+    #[test]
+    fn concrete_input_selection_argument_rejection_and_pipeline_flow() {
+        check(
+            "def choose [x: int] : [int -> string, string -> int] { $x }\n\
+             def consume [] : string -> bool { true }\n\
+             let a = 1 | choose 2\nlet b = \"x\" | choose 3\n\
+             let mid = 1 | choose 4\nlet c = $mid | consume\n\
+             1 | choose \"bad\"\ntrue | choose 5",
+            |c, tc| {
+                assert_eq!(tc.types[binding(c, tc, "a").get()], Type::String);
+                assert_eq!(tc.types[binding(c, tc, "b").get()], Type::Int);
+                assert_eq!(tc.types[binding(c, tc, "c").get()], Type::Bool);
+                assert_eq!(tc.errors.len(), 2, "{:?}", errors(tc));
+                assert_eq!(tc.errors[0].message, "Expected int, got string");
+                assert!(
+                    tc.errors[1]
+                        .message
+                        .starts_with("Pipeline input type `bool`")
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn ambiguous_inputs_keep_all_outputs_including_dynamic_input() {
+        check(
+            "def choose [] : [int -> string, number -> int] { 1 }\n\
+             def dynamic [] : nothing -> any { 1 }\n\
+             let a = 1 | choose\nlet b = (dynamic) | choose",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                for name in ["a", "b"] {
+                    let ty = binding(c, tc, name);
+                    assert!(tc.is_subtype(INT_TYPE, ty));
+                    assert!(tc.is_subtype(STRING_TYPE, ty));
+                    assert!(!tc.is_subtype(ty, INT_TYPE));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn ambiguous_generic_candidates_have_independent_bounds_and_keep_mismatches() {
+        check(
+            "def choose<T> [x: T] : [T -> T, list<T> -> T] { $x }\n\
+             let a = [1] | choose \"x\"",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                let ty = binding(c, tc, "a");
+                assert!(tc.is_subtype(INT_TYPE, ty));
+                assert!(tc.is_subtype(STRING_TYPE, ty));
+                let list_int = tc
+                    .types
+                    .iter()
+                    .position(|ty| *ty == Type::List(INT_TYPE))
+                    .unwrap();
+                assert!(tc.is_subtype(TypeId::new(list_int), ty));
+            },
+        );
+        check(
+            "def choose<T> [x: list<T>] : [nothing -> int, nothing -> T] { 1 }\n\
+             choose \"bad\"",
+            |_, tc| {
+                // Both input-compatible candidates must diagnose the bad argument.
+                assert_eq!(tc.errors.len(), 2, "{:?}", errors(tc));
+                assert!(
+                    errors(tc)
+                        .iter()
+                        .all(|e| *e == "Expected list<top>, got string")
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn generic_input_selection_and_composite_results_survive_variable_reuse() {
+        check(
+            "def pick<T> [x: T] : [list<T> -> list<T>, string -> T] { $x }\n\
+             let a = [1] | pick 2\nlet b = \"input\" | pick \"value\"\n\
+             let c = [true] | pick (false)",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                assert_eq!(tc.type_to_string(binding(c, tc, "a")), "list<int>");
+                assert_eq!(tc.type_to_string(binding(c, tc, "b")), "string");
+                assert_eq!(tc.type_to_string(binding(c, tc, "c")), "list<bool>");
+            },
+        );
+    }
+
+    #[test]
+    fn concrete_arguments_keep_contextual_collection_checking() {
+        check(
+            "def take [x: list<int>] : nothing -> int { 1 }\ntake []\ntake [\"bad\"]",
+            |c, tc| {
+                let empty = c
+                    .ast_nodes
+                    .iter()
+                    .enumerate()
+                    .find(|(_, node)| matches!(node, AstNode::List(_)))
+                    .unwrap()
+                    .0;
+                assert_eq!(
+                    tc.type_to_string(tc.type_id_of(NodeId::new(empty))),
+                    "list<int>"
+                );
+                assert_eq!(errors(tc), ["Expected int, got string"]);
+            },
+        );
+    }
+
+    #[test]
+    fn nested_argument_errors_are_not_repeated_for_multiple_candidates() {
+        check(
+            "def need [x: int] : nothing -> int { $x }\n\
+             def f<T> [x: T] : [nothing -> int, nothing -> T] { $x }\n\
+             f (need \"bad\")",
+            |_, tc| assert_eq!(errors(tc), ["Expected int, got string"]),
+        );
+    }
+
+    #[test]
+    fn union_inference_uses_unique_arms_and_does_not_drop_ambiguous_candidates() {
+        check(
+            "def f<T> [x: T] : [oneof<int, list<T>> -> T, string -> string] { $x }\n\
+             let a = [1] | f 2",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                assert_eq!(tc.type_to_string(binding(c, tc, "a")), "int");
+            },
+        );
+        check(
+            "def f<T, U> [x: T] : [oneof<list<T>, list<U>> -> T, any -> int] { $x }\n\
+             let a = [1] | f 2",
+            |c, tc| {
+                // The ambiguous first input must not be discarded in favor of int.
+                assert_eq!(tc.type_to_string(binding(c, tc, "a")), "top");
+                assert_eq!(tc.errors.len(), 1, "{:?}", errors(tc));
+                assert!(
+                    tc.errors[0]
+                        .message
+                        .starts_with("Cannot infer generic call unambiguously")
+                );
+            },
+        );
+        check(
+            "def f<T> [x: T] : [oneof<list<T>, int> -> T, any -> int] { $x }\n\
+             let a = \"input\" | f 2",
+            |c, tc| {
+                // Neither union arm can ever accept string; this is not ambiguity.
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                assert_eq!(tc.type_to_string(binding(c, tc, "a")), "int");
+            },
+        );
+    }
+
+    #[test]
+    fn unconstrained_generics_are_conservative_not_bottom() {
+        check(
+            "def mystery<T> [] : [nothing -> T, nothing -> int] { 1 }\n\
+             let a = mystery\nlet b: int = mystery",
+            |c, tc| {
+                assert_eq!(tc.types[binding(c, tc, "a").get()], Type::Top);
+                assert_eq!(errors(tc), ["Expected int, got top"]);
+            },
+        );
+    }
+
+    #[test]
+    fn generic_arguments_are_checked_once_and_all_parameter_kinds_constrain() {
+        check(
+            "def id<T> [x: T] : nothing -> T { $x }\n\
+             def f<T> [x: T, y?: T, --value: int, ...rest: T] : nothing -> T { $x }\n\
+             let a = f (id 1) 2 --value 3 4 5\n\
+             let b = f \"x\"\n\
+             let c = f 1 \"x\" --value 3 true",
+            |c, tc| {
+                assert!(tc.errors.is_empty(), "{:?}", errors(tc));
+                assert_eq!(tc.types[binding(c, tc, "a").get()], Type::Int);
+                assert_eq!(tc.types[binding(c, tc, "b").get()], Type::String);
+                let ty = binding(c, tc, "c");
+                for member in [INT_TYPE, STRING_TYPE, BOOL_TYPE] {
+                    assert!(tc.is_subtype(member, ty), "{}", tc.display_state());
+                }
+            },
+        );
     }
 }

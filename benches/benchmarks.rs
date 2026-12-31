@@ -1,4 +1,4 @@
-use std::process::exit;
+use std::{hint::black_box, process::exit};
 
 use new_nu_parser::lexer::{Tokens, lex};
 use nu_cmd_lang::{
@@ -83,7 +83,7 @@ fn setup_compiler(
         let mut resolver = Resolver::new(&compiler);
         resolver.resolve();
 
-        if !compiler.errors.is_empty() {
+        if !resolver.errors.is_empty() {
             return Err(format!("Error resolving file {fname}"));
         }
 
@@ -94,7 +94,7 @@ fn setup_compiler(
         let mut typechecker = Typechecker::new(&compiler);
         typechecker.typecheck();
 
-        if !compiler.errors.is_empty() {
+        if !typechecker.errors.is_empty() {
             return Err(format!("Error typechecking file {fname}"));
         }
 
@@ -120,7 +120,7 @@ pub fn resolve(mut compiler: Compiler, do_merge: bool) {
     let mut resolver = Resolver::new(&compiler);
     resolver.resolve();
 
-    if !compiler.errors.is_empty() {
+    if !resolver.errors.is_empty() {
         eprintln!("Error resolving def.");
         exit(1);
     }
@@ -130,12 +130,12 @@ pub fn resolve(mut compiler: Compiler, do_merge: bool) {
     }
 }
 
-/// Typecheck only
+/// Typecheck an owned compiler (benchmark callers include compiler cloning).
 pub fn typecheck(mut compiler: Compiler, do_merge: bool) {
     let mut typechecker = Typechecker::new(&compiler);
     typechecker.typecheck();
 
-    if !compiler.errors.is_empty() {
+    if !typechecker.errors.is_empty() {
         eprintln!("Error typechecking def.");
         exit(1);
     }
@@ -165,7 +165,7 @@ pub fn compile(mut compiler: Compiler, span_offset: usize) {
     let mut resolver = Resolver::new(&compiler);
     resolver.resolve();
 
-    if !compiler.errors.is_empty() {
+    if !resolver.errors.is_empty() {
         eprintln!("Error resolving def.");
         exit(1);
     }
@@ -175,7 +175,7 @@ pub fn compile(mut compiler: Compiler, span_offset: usize) {
     let mut typechecker = Typechecker::new(&compiler);
     typechecker.typecheck();
 
-    if !compiler.errors.is_empty() {
+    if !typechecker.errors.is_empty() {
         eprintln!("Error typechecking def.");
         exit(1);
     }
@@ -291,7 +291,7 @@ fn compiler_benchmarks(count: usize) -> Vec<Benchmark> {
                     })
                 }
                 Stage::Typecheck => {
-                    let name = format!("{bench_name}_typecheck_iter{count}");
+                    let name = format!("{bench_name}_typecheck_with_compiler_clone_iter{count}");
                     benchmark_fn(name, move |b| {
                         let (compiler_def_parsed, _) =
                             setup_compiler(&bench_file.clone(), true, true, false, count)
@@ -300,7 +300,8 @@ fn compiler_benchmarks(count: usize) -> Vec<Benchmark> {
                     })
                 }
                 Stage::TypecheckMerge => {
-                    let name = format!("{bench_name}_typecheck_merge_iter{count}");
+                    let name =
+                        format!("{bench_name}_typecheck_merge_with_compiler_clone_iter{count}");
                     benchmark_fn(name, move |b| {
                         let (compiler_def_parsed, _) =
                             setup_compiler(&bench_file.clone(), true, true, false, count)
@@ -347,4 +348,72 @@ fn repeated_compiler_benchmarks() -> impl IntoBenchmarks {
         .collect::<Vec<_>>()
 }
 
-tango_benchmarks!(repeated_compiler_benchmarks());
+/// Calls scale independently of declaration count: one definition per command, then
+/// N total calls. Mixed alternates generic and concrete calls (not 2N calls).
+fn call_scaling_benchmarks() -> impl IntoBenchmarks {
+    let mut benchmarks = Vec::new();
+    for kind in ["concrete", "generic", "mixed"] {
+        for count in [1_000, 4_000, 16_000, 32_000] {
+            let source = call_scaling_source(kind, count);
+            let compiler = resolved_source(&source);
+            benchmarks.push(benchmark_fn(
+                format!("calls_{kind}_typecheck_borrowed_{count}"),
+                move |b| {
+                    // Setup cloning is outside b.iter. Each timed iteration includes
+                    // checker construction, checking, diagnostics check and destruction,
+                    // but no Compiler clone, lexer, parser or resolver work.
+                    let compiler = compiler.clone();
+                    b.iter(move || {
+                        let mut checker = Typechecker::new(&compiler);
+                        checker.typecheck();
+                        assert!(checker.errors.is_empty(), "{}", checker.display_state());
+                        black_box(&checker);
+                    })
+                },
+            ));
+            let compiler = resolved_source(&source);
+            benchmarks.push(benchmark_fn(
+                format!("calls_{kind}_compiler_clone_only_{count}"),
+                move |b| {
+                    let compiler = compiler.clone();
+                    b.iter(move || black_box(compiler.clone()))
+                },
+            ));
+        }
+    }
+    benchmarks
+}
+
+fn call_scaling_source(kind: &str, count: usize) -> String {
+    let mut source = String::new();
+    if kind != "generic" {
+        source.push_str("def concrete [x: int] : nothing -> int { $x }\n");
+    }
+    if kind != "concrete" {
+        source.push_str("def generic<T> [x: T] : nothing -> T { $x }\n");
+    }
+    for i in 0..count {
+        source.push_str(if kind == "generic" || (kind == "mixed" && i % 2 == 0) {
+            "generic 1\n"
+        } else {
+            "concrete 1\n"
+        });
+    }
+    source
+}
+
+fn resolved_source(source: &str) -> Compiler {
+    let mut compiler = Compiler::new();
+    compiler.add_file("call-scaling.nu", source.as_bytes());
+    let (tokens, error) = lex(source.as_bytes(), 0);
+    assert!(error.is_ok(), "{error:?}");
+    compiler = Parser::new(compiler, tokens).parse();
+    assert!(compiler.errors.is_empty(), "{}", compiler.display_state());
+    let mut resolver = Resolver::new(&compiler);
+    resolver.resolve();
+    assert!(resolver.errors.is_empty(), "{}", resolver.display_state());
+    compiler.merge_name_bindings(resolver.to_name_bindings());
+    compiler
+}
+
+tango_benchmarks!(repeated_compiler_benchmarks(), call_scaling_benchmarks());
